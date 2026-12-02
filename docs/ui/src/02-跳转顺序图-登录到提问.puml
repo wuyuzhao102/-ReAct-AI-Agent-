@@ -1,0 +1,48 @@
+@startuml 02-跳转顺序图-登录到提问
+title 界面跳转顺序图一：登录 → 上传课件 → 发起提问
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 11
+
+actor "学生" as U
+boundary "登录页" as P1
+boundary "课件页" as P2
+boundary "对话页" as P3
+control "业务服务" as BE
+control "智能体服务" as AG
+
+== 阶段一：登录 ==
+U -> P1 : 输入邮箱与密码
+P1 -> P1 : 校验表单（非空、格式）
+alt 校验不通过
+  P1 --> U : 字段下方红色提示
+else 校验通过
+  P1 -> BE : POST /api/auth/login
+  BE --> P1 : {code:0, token}
+  P1 -> P1 : 保存 JWT 到本地存储
+  P1 -> P2 : 跳转到课件页
+end
+
+== 阶段二：上传课件 ==
+U -> P2 : 拖入《高等数学.pdf》
+P2 -> P2 : 前端校验类型与大小
+P2 -> BE : POST /api/courseware/upload
+BE --> P2 : {id, parseStatus:解析中}
+P2 -> P2 : 表格插入一行，状态「解析中 0%」
+loop 每 2 秒轮询
+  P2 -> BE : GET /api/courseware/list
+  BE --> P2 : 状态与进度
+end
+P2 --> U : 状态变为「已完成」
+
+== 阶段三：发起提问 ==
+U -> P2 : 点击该课件的「提问」按钮
+P2 -> P3 : 跳转到对话页（携带 coursewareId）
+U -> P3 : 输入「下周要考高数极限，帮我复习」
+P3 -> BE : POST /api/chat/send
+BE -> AG : POST /agent/chat
+AG --> BE : {answer, trace, finished}
+BE --> P3 : 统一返回体
+P3 -> P3 : 渲染 Markdown 回答
+P3 -> P3 : 生成思考轨迹面板（默认折叠）
+P3 --> U : 显示回答与「思考轨迹 · 共 4 轮」
+@enduml

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>CourseMate · AI 对话</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .chat-layout { display: grid; grid-template-columns: 1fr 340px; gap: 20px; height: calc(100vh - 108px); }
+  .chat-main { display: flex; flex-direction: column; overflow: hidden; }
+  .chat-scroll { flex: 1; overflow-y: auto; padding: 22px 24px; }
+
+  .msg { display: flex; gap: 12px; margin-bottom: 22px; }
+  .msg-avatar { width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+                display: grid; place-items: center; font-size: 13px; font-weight: 600; }
+  .av-me { background: #eef1f6; color: var(--text-sub); }
+  .av-ai { background: linear-gradient(135deg, var(--primary), #6d9bff); color: #fff; }
+  .msg-body { flex: 1; min-width: 0; }
+  .msg-name { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; display: flex;
+              align-items: center; gap: 8px; }
+  .bubble-user { background: var(--primary-light); border-radius: 10px; padding: 11px 15px;
+                 font-size: 13.5px; display: inline-block; }
+
+  .answer h4 { font-size: 13.5px; font-weight: 700; margin: 16px 0 8px;
+               padding-left: 9px; border-left: 3px solid var(--primary); color: var(--text-main); }
+  .answer h4:first-child { margin-top: 0; }
+  .answer p { font-size: 13.5px; line-height: 1.85; margin-bottom: 9px; color: #2c3448; }
+  .answer ul { margin: 6px 0 10px 18px; font-size: 13.5px; line-height: 1.9; }
+  .quote { background: #f7f9fd; border-left: 3px solid #c9d8f0;
+           padding: 9px 13px; border-radius: 0 7px 7px 0; font-size: 12.5px;
+           color: var(--text-sub); margin: 8px 0 12px; }
+  .quote b { color: var(--primary); font-weight: 600; }
+
+  /* 思考轨迹 */
+  .trace { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin: 10px 0 14px; }
+  .trace-head { padding: 10px 14px; background: #fafbfd; display: flex; align-items: center;
+                gap: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+                border-bottom: 1px solid var(--border); }
+  .trace-head .chev { margin-left: auto; color: var(--text-light); font-size: 11px; }
+  .trace-body { padding: 4px 0; }
+  .step { padding: 11px 14px 11px 40px; position: relative; border-left: 2px solid #e8eef8;
+          margin-left: 18px; }
+  .step:last-child { border-left-color: transparent; }
+  .step-dot { position: absolute; left: -7px; top: 15px; width: 12px; height: 12px;
+              border-radius: 50%; background: #fff; border: 2.5px solid var(--primary); }
+  .step-line { font-size: 12.5px; line-height: 1.75; }
+  .step-k { display: inline-block; min-width: 74px; font-weight: 700; color: var(--primary);
+            font-size: 11.5px; letter-spacing: .2px; }
+  .step-k.act { color: var(--success); }
+  .step-k.obs { color: var(--warning); }
+  .step-v { color: #374151; }
+  .step-v code { background: #eef3fb; padding: 1px 6px; border-radius: 4px;
+                 font-family: "Cascadia Code", Consolas, monospace; font-size: 11.5px;
+                 color: var(--primary-dark); }
+
+  /* 输入区 */
+  .composer { border-top: 1px solid var(--border); padding: 14px 20px 16px; background: #fff; }
+  .composer-box { border: 1px solid var(--border); border-radius: 11px; padding: 11px 13px;
+                  transition: all .15s; }
+  .composer-box:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(47,111,237,.1); }
+  .composer textarea { width: 100%; border: none; outline: none; resize: none;
+                       font-family: inherit; font-size: 13.5px; line-height: 1.7;
+                       min-height: 44px; background: transparent; }
+  .composer-foot { display: flex; align-items: center; gap: 10px; margin-top: 9px; }
+  .chip { padding: 4px 11px; border-radius: 16px; background: #f3f6fb; font-size: 11.5px;
+          color: var(--text-sub); cursor: pointer; border: 1px solid transparent; }
+  .chip:hover { border-color: #c9d8f0; color: var(--primary); }
+
+  /* 右侧面板 */
+  .side-panel { display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+  .ctx-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid #f2f5f9; font-size: 12.5px; }
+  .ctx-item:last-child { border-bottom: none; }
+  .ctx-ico { color: var(--primary); }
+  .ctx-k { color: var(--text-light); font-size: 11.5px; }
+  .ctx-v { font-weight: 600; margin-top: 1px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="assets/layout.js"></script>
+<script>
+document.getElementById("app").innerHTML = `
+${renderSidebar("chat")}
+<div class="main">
+  <div class="topbar">
+    <div>
+      <div class="page-title">AI 对话</div>
+      <div class="page-desc">当前课件：高等数学（上）第一章 极限.pdf</div>
+    </div>
+    <div class="topbar-right">
+      <span class="tag tag-green">✓ 规则引擎 · 已就绪</span>
+      <button class="btn btn-ghost btn-sm">＋ 新对话</button>
+    </div>
+  </div>
+
+  <div class="content">
+    <div class="chat-layout">
+      <div class="card chat-main">
+        <div class="chat-scroll">
+
+          <div class="msg">
+            <div class="msg-avatar av-me">伍</div>
+            <div class="msg-body">
+              <div class="msg-name">我 <span class="muted" style="font-weight:400">14:32</span></div>
+              <div class="bubble-user">下周要考高数极限，帮我复习，考试是 12-05</div>
+            </div>
+          </div>
+
+          <div class="msg">
+            <div class="msg-avatar av-ai">AI</div>
+            <div class="msg-body">
+              <div class="msg-name">CourseMate 助手
+                <span class="tag tag-green" style="font-weight:600">✓ 基于课件原文</span>
+              </div>
+
+              <div class="trace">
+                <div class="trace-head">🧠 思考轨迹 · 共 4 轮
+                  <span class="muted" style="font-weight:400">（点击折叠）</span>
+                  <span class="chev">▲</span>
+                </div>
+                <div class="trace-body">
+                  <div class="step"><span class="step-dot"></span>
+                    <div class="step-line"><span class="step-k">思考</span><span class="step-v">用户要复习极限，先检索课件拿到原文依据</span></div>
+                    <div class="step-line" style="margin-top:4px"><span class="step-k act">行动</span><span class="step-v"><code>课件检索</code>（关键词：极限）</span></div>
+                    <div class="step-line" style="margin-top:4px"><span class="step-k obs">观察</span><span class="step-v">返回 3 个段落：极限定义、两个重要极限、洛必达法则</span></div>
+                  </div>
+                  <div class="step"><span class="step-dot"></span>
+                    <div class="step-line"><span class="step-k">思考</span><span class="step-v">已拿到课件原文，基于它生成配套练习</span></div>
+                    <div class="step-line" style="margin-top:4px"><span class="step-k act">行动</span><span class="step-v"><code>习题生成</code>（3 题 · 中等）</span></div>
+                    <div class="step-line" style="margin-top:4px"><span class="step-k obs">观察</span><span class="step-v">生成 3 道简答题及参考答案</span></div>
+                  </div>
+                  <div class="step"><span class="step-dot"></span>
+                    <div class="step-line"><span class="step-k">思考</span><span class="step-v">用户给出了考试日期，补一份倒排计划</span></div>
+                    <div class="step-line" style="margin-top:4px"><span class="step-k act">行动</span><span class="step-v"><code>备考计划</code>（2026-12-05）</span></div>
+                    <div class="step-line" style="margin-top:4px"><span class="step-k obs">观察</span><span class="step-v">生成四阶段、共 24 天的备考计划</span></div>
+                  </div>
+                  <div class="step"><span class="step-dot"></span>
+                    <div class="step-line"><span class="step-k">思考</span><span class="step-v">资料齐了，存入个人学习档案</span></div>
+                    <div class="step-line" style="margin-top:4px"><span class="step-k act">行动</span><span class="step-v"><code>笔记归档</code></span></div>
+                    <div class="step-line" style="margin-top:4px"><span class="step-k obs">观察</span><span class="step-v">已归档：笔记 #47《高数极限复习资料》</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="answer">
+                <h4>一、课件里的依据</h4>
+                <div class="quote">
+                  <b>《高等数学（上）· 第一章 极限》</b><br>
+                  1.2 两个重要极限：lim(x→0) sin x / x = 1；lim(x→∞) (1 + 1/x)^x = e。<br>
+                  1.3 洛必达法则：对于 0/0 型或 ∞/∞ 型未定式，若分子分母可导且分母导数不为零，则 lim f(x)/g(x) = lim f'(x)/g'(x)。
+                </div>
+
+                <h4>二、复习提纲</h4>
+                <ul>
+                  <li>极限的定义（ε-δ 语言）与几何意义</li>
+                  <li>两个重要极限及其变形使用</li>
+                  <li>洛必达法则的适用条件与常见陷阱</li>
+                  <li>等价无穷小替换（sin x ~ x，1−cos x ~ x²/2）</li>
+                </ul>
+
+                <h4>三、配套练习</h4>
+                <p><b>第 1 题（简答）</b> 「两个重要极限」这一节讲了什么？请结合课件原文说明。</p>
+                <p class="muted">参考答案：第一个重要极限 lim(x→0) sin x / x = 1；第二个 lim(x→∞) (1 + 1/x)^x = e。</p>
+
+                <h4>四、备考计划（今天 → 12-05，共 24 天）</h4>
+                <ul>
+                  <li><b>构建知识框架</b>（10 天）：通读课件，整理极限定义与公式</li>
+                  <li><b>专题强化</b>（7 天）：洛必达与等价无穷小专项练习</li>
+                  <li><b>真题模拟</b>（5 天）：限时套卷训练</li>
+                  <li><b>查漏补缺</b>（2 天）：只看错题本与高频考点</li>
+                </ul>
+                <p class="muted">✓ 本次资料已归档到学习档案，笔记编号 #47</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer">
+          <div class="composer-box">
+            <textarea placeholder="继续追问，例如：洛必达法则什么时候不能用？">洛必达法则什么时候不能用？</textarea>
+            <div class="composer-foot">
+              <span class="chip">重新生成练习</span>
+              <span class="chip">难度调为「较难」</span>
+              <span class="chip">导出为笔记</span>
+              <span style="margin-left:auto" class="muted">Enter 发送 · Shift+Enter 换行</span>
+              <button class="btn btn-primary btn-sm">发送</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="side-panel">
+        <div class="card">
+          <div class="card-head"><div class="card-title">📎 当前上下文</div></div>
+          <div class="card-body" style="padding:8px 16px">
+            <div class="ctx-item">
+              <span class="ctx-ico">📄</span>
+              <div><div class="ctx-k">使用课件</div><div class="ctx-v">高等数学（上）第一章 极限</div></div>
+            </div>
+            <div class="ctx-item">
+              <span class="ctx-ico">🔢</span>
+              <div><div class="ctx-k">检索命中</div><div class="ctx-v">3 个段落 · 4,218 字</div></div>
+            </div>
+            <div class="ctx-item">
+              <span class="ctx-ico">⚙️</span>
+              <div><div class="ctx-k">决策方式</div><div class="ctx-v">规则引擎（未配置大模型）</div></div>
+            </div>
+            <div class="ctx-item">
+              <span class="ctx-ico">🛡️</span>
+              <div><div class="ctx-k">安全阀</div><div class="ctx-v">4/8 轮已用 · 正常</div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">🛠️ 可用工具</div></div>
+          <div class="card-body" style="padding:8px 16px">
+            <div class="ctx-item"><span class="ctx-ico">🔍</span>
+              <div><div class="ctx-v">课件检索</div><div class="ctx-k">在课件原文中查找知识点</div></div></div>
+            <div class="ctx-item"><span class="ctx-ico">📝</span>
+              <div><div class="ctx-v">习题生成</div><div class="ctx-k">基于课件原文出题</div></div></div>
+            <div class="ctx-item"><span class="ctx-ico">📅</span>
+              <div><div class="ctx-v">备考计划</div><div class="ctx-k">按考试日期倒排</div></div></div>
+            <div class="ctx-item"><span class="ctx-ico">🗂️</span>
+              <div><div class="ctx-v">笔记归档</div><div class="ctx-k">存入个人学习档案</div></div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">💡 建议追问</div></div>
+          <div class="card-body" style="padding:14px 16px; display:flex; flex-direction:column; gap:8px">
+            <div class="chip" style="text-align:left">洛必达法则的适用条件是什么？</div>
+            <div class="chip" style="text-align:left">给我出 5 道极限计算题</div>
+            <div class="chip" style="text-align:left">等价无穷小有哪些常用替换？</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>`;
+</script>
+</body>
+</html>

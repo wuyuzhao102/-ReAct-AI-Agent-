@@ -1,0 +1,192 @@
+/* ==========================================================
+   CourseMate 界面设计系统
+   5 个原型页面共用，保证视觉一致
+   ========================================================== */
+
+:root {
+  --primary: #2f6fed;
+  --primary-dark: #1e4fc4;
+  --primary-light: #eaf1ff;
+  --success: #16a34a;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --text-main: #1a1f2e;
+  --text-sub: #5b6577;
+  --text-light: #8b94a6;
+  --border: #e3e8f0;
+  --bg-body: #f5f7fb;
+  --bg-card: #ffffff;
+  --sidebar-w: 232px;
+  --radius: 10px;
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05);
+  --shadow: 0 4px 16px rgba(16, 24, 40, .07);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  background: var(--bg-body);
+  color: var(--text-main);
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------------- 左侧导航 ---------------- */
+.sidebar {
+  position: fixed; left: 0; top: 0; bottom: 0;
+  width: var(--sidebar-w);
+  background: #fff;
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  z-index: 10;
+}
+.logo {
+  padding: 22px 20px 18px;
+  display: flex; align-items: center; gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.logo-mark {
+  width: 34px; height: 34px; border-radius: 9px;
+  background: linear-gradient(135deg, var(--primary), #6d9bff);
+  display: grid; place-items: center;
+  color: #fff; font-size: 17px; font-weight: 700;
+}
+.logo-text { font-size: 15px; font-weight: 700; letter-spacing: .2px; }
+.logo-sub { font-size: 11px; color: var(--text-light); font-weight: 400; margin-top: -2px; }
+
+.nav { padding: 14px 12px; flex: 1; }
+.nav-label {
+  font-size: 11px; color: var(--text-light); font-weight: 600;
+  padding: 10px 10px 6px; letter-spacing: .6px;
+}
+.nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 8px;
+  color: var(--text-sub); font-size: 13.5px;
+  margin-bottom: 2px; cursor: pointer;
+  transition: all .15s;
+}
+.nav-item:hover { background: #f2f5fa; color: var(--text-main); }
+.nav-item.active {
+  background: var(--primary-light); color: var(--primary);
+  font-weight: 600;
+}
+.nav-icon { width: 18px; text-align: center; font-size: 15px; }
+
+.nav-user {
+  padding: 14px; border-top: 1px solid var(--border);
+  display: flex; align-items: center; gap: 10px;
+}
+.avatar {
+  width: 34px; height: 34px; border-radius: 50%;
+  background: linear-gradient(135deg, #7c9ef7, #4f7ef0);
+  color: #fff; display: grid; place-items: center;
+  font-size: 13px; font-weight: 600; flex-shrink: 0;
+}
+.user-name { font-size: 13px; font-weight: 600; }
+.user-role { font-size: 11px; color: var(--text-light); }
+
+/* ---------------- 主内容区 ---------------- */
+.main {
+  margin-left: var(--sidebar-w);
+  min-height: 100vh;
+  display: flex; flex-direction: column;
+}
+.topbar {
+  height: 60px; background: #fff;
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center;
+  padding: 0 28px; gap: 16px;
+  position: sticky; top: 0; z-index: 5;
+}
+.page-title { font-size: 16px; font-weight: 700; }
+.page-desc { font-size: 12.5px; color: var(--text-light); }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+
+.content { padding: 24px 28px 40px; flex: 1; }
+
+/* ---------------- 通用组件 ---------------- */
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.card-head {
+  padding: 16px 20px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 10px;
+}
+.card-title { font-size: 14px; font-weight: 700; }
+.card-body { padding: 20px; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 16px; border-radius: 8px;
+  font-size: 13px; font-weight: 600;
+  border: 1px solid transparent; cursor: pointer;
+  transition: all .15s; font-family: inherit;
+}
+.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary:hover { background: var(--primary-dark); }
+.btn-ghost {
+  background: #fff; color: var(--text-sub);
+  border-color: var(--border);
+}
+.btn-ghost:hover { border-color: #c6d0e0; color: var(--text-main); }
+.btn-sm { padding: 5px 11px; font-size: 12px; border-radius: 6px; }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 9px; border-radius: 20px;
+  font-size: 11.5px; font-weight: 600;
+}
+.tag-green { background: #e7f7ee; color: var(--success); }
+.tag-blue { background: var(--primary-light); color: var(--primary); }
+.tag-amber { background: #fef3e2; color: var(--warning); }
+.tag-gray { background: #eef1f6; color: var(--text-sub); }
+.tag-red { background: #fdeaea; color: var(--danger); }
+
+.input {
+  width: 100%; padding: 10px 13px;
+  border: 1px solid var(--border); border-radius: 8px;
+  font-size: 13.5px; font-family: inherit;
+  outline: none; transition: all .15s;
+  background: #fff; color: var(--text-main);
+}
+.input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(47,111,237,.12); }
+.input::placeholder { color: var(--text-light); }
+
+.divider { height: 1px; background: var(--border); margin: 18px 0; }
+
+.muted { color: var(--text-light); font-size: 12.5px; }
+.mono { font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; }
+
+/* ---------------- 标注气泡（原型说明用） ---------------- */
+.callout {
+  position: absolute;
+  background: #fffbe8;
+  border: 1px solid #f0d894;
+  border-radius: 7px;
+  padding: 7px 11px;
+  font-size: 11.5px;
+  color: #7a5c10;
+  max-width: 220px;
+  line-height: 1.5;
+  box-shadow: 0 2px 8px rgba(160,120,0,.1);
+  z-index: 20;
+}
+.callout::before {
+  content: ""; position: absolute;
+  width: 8px; height: 8px; background: #fffbe8;
+  border-left: 1px solid #f0d894; border-top: 1px solid #f0d894;
+  transform: rotate(-45deg); left: -5px; top: 12px;
+}
+.callout-num {
+  display: inline-grid; place-items: center;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: #e8a33d; color: #fff;
+  font-size: 10px; font-weight: 700;
+  margin-right: 5px;
+}
