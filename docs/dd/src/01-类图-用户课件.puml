@@ -1,0 +1,133 @@
+@startuml 01-系统详细类图-用户课件模块
+title 用户管理 & 课件管理 · 详细设计类图
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 10
+skinparam classAttributeIconSize 0
+skinparam nodesep 30
+skinparam ranksep 30
+
+package "controller" {
+  class UserController {
+    -userService : UserService
+    +register(dto) : Result<Long>
+    +login(dto) : Result<TokenVO>
+    +changePassword(dto) : Result<Void>
+  }
+  class CoursewareController {
+    -coursewareService : CoursewareService
+    +upload(file, userId) : Result<CoursewareVO>
+    +list(query) : Result<Page<CoursewareVO>>
+    +detail(id, userId) : Result<CoursewareVO>
+    +delete(id, userId) : Result<Void>
+    +triggerParse(id) : Result<Void>
+  }
+}
+
+package "service" {
+  class UserServiceImpl {
+    -userMapper : UserMapper
+    -passwordEncoder : BCryptPasswordEncoder
+    -jwtUtil : JwtUtil
+    +register(dto) : Long
+    +login(dto) : TokenVO
+    +changePassword(dto) : void
+    -checkUsernameUnique(name) : void
+  }
+  class CoursewareServiceImpl {
+    -coursewareMapper : CoursewareMapper
+    -fileStorage : FileStorageService
+    -agentClient : AgentClient
+    +upload(file, userId) : CoursewareVO
+    +list(query) : Page<CoursewareVO>
+    +delete(id, userId) : void
+    -validateFile(file) : void
+    -saveAndTrigger(file, userId) : CoursewareVO
+  }
+  class FileStorageServiceImpl {
+    -rootPath : String
+    +store(file, userId) : String
+    +load(path) : Resource
+    +delete(path) : void
+  }
+}
+
+package "mapper" {
+  interface UserMapper {
+    +insert(user) : int
+    +selectByUsername(name) : User
+    +selectById(id) : User
+    +updatePassword(id, hash) : int
+  }
+  interface CoursewareMapper {
+    +insert(cw) : int
+    +selectPage(query) : List<Courseware>
+    +selectById(id, userId) : Courseware
+    +updateStatus(id, status, msg) : int
+    +logicDelete(id, userId) : int
+  }
+}
+
+package "entity" {
+  class User {
+    -id : Long
+    -username : String
+    -passwordHash : String
+    -displayName : String
+    -createdAt : LocalDateTime
+    -deleted : Integer
+  }
+  class Courseware {
+    -id : Long
+    -userId : Long
+    -fileName : String
+    -filePath : String
+    -fileSize : Integer
+    -courseName : String
+    -parseStatus : Integer
+    -parseMessage : String
+    -charCount : Integer
+    -createdAt : LocalDateTime
+    -deleted : Integer
+  }
+}
+
+package "common" {
+  class JwtUtil {
+    -secret : String
+    -expireHours : int
+    +generate(userId, username) : String
+    +parse(token) : Claims
+    +validate(token) : boolean
+  }
+  class JwtAuthFilter {
+    -jwtUtil : JwtUtil
+    +doFilter(req, resp, chain) : void
+    -extractToken(req) : String
+  }
+  class GlobalExceptionHandler {
+    +handleBiz(ex) : Result<Void>
+    +handleValid(ex) : Result<Void>
+    +handleAll(ex) : Result<Void>
+  }
+}
+
+UserController --> UserServiceImpl
+CoursewareController --> CoursewareServiceImpl
+UserServiceImpl --> UserMapper
+UserServiceImpl ..> JwtUtil
+UserServiceImpl ..> BCryptPasswordEncoder
+CoursewareServiceImpl --> CoursewareMapper
+CoursewareServiceImpl --> FileStorageServiceImpl
+CoursewareServiceImpl ..> AgentClient
+UserMapper ..> User
+CoursewareMapper ..> Courseware
+JwtAuthFilter --> JwtUtil
+
+note right of CoursewareServiceImpl
+  上传流程四步：
+  1) validateFile 校验格式大小
+  2) fileStorage.store 落盘
+  3) insert 写元数据（解析中）
+  4) 异步触发 AgentClient 解析
+end note
+@enduml

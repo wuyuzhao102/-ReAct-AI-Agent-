@@ -1,0 +1,127 @@
+@startuml 02-类图-智能体核心
+title 智能对话 · 详细设计类图（智能体层）
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 10
+skinparam classAttributeIconSize 0
+skinparam nodesep 28
+skinparam ranksep 30
+
+interface Reasoner <<interface>> {
+  +decide(step:int, question:str, trace:list, toolbox:ToolBox) : StepDecision
+}
+
+class RuleBasedReasoner {
+  +decide(step, question, trace, toolbox) : StepDecision
+  -{static} extractDate(text) : str|None
+  -{static} collectContent(trace) : str
+  -finalAnswer(question, trace) : str
+}
+
+class LLMReasoner {
+  -client : LLMClient
+  -promptBuilder : PromptBuilder
+  -maxSteps : int
+  +decide(...) : StepDecision
+  -parseResponse(raw) : StepDecision
+}
+
+class ReActAgent {
+  -toolbox : ToolBox
+  -reasoner : Reasoner
+  -maxSteps : int
+  +run(question) : ChatResponse
+  -execute(decision) : str
+  -{static} signature(decision) : str
+  -{static} abort(reason, trace) : ChatResponse
+}
+
+class ToolBox {
+  +userId : int
+  +sessionId : str
+  +coursewareId : int|None
+  +registry : ToolRegistry
+  +names() : list[str]
+  +describe() : str
+}
+
+class ToolRegistry {
+  -tools : dict[str, Tool]
+  +register(*items) : void
+  +get(name) : Tool
+  +describe() : str
+  +__contains__(name) : bool
+}
+
+class Tool {
+  +name : str
+  +description : str
+  +parameters : dict
+  +func : Callable
+  +run(**kwargs) : str
+}
+
+class SearchCoursewareTool {
+  +run(keyword, courseware_id, top_k) : str
+}
+class GenerateExerciseTool {
+  +run(context, count, difficulty) : str
+}
+class StudyPlanTool {
+  +run(exam_date, weak_points, daily_minutes) : str
+}
+class ArchiveNoteTool {
+  +run(title, content) : str
+}
+
+class StepDecision {
+  +thought : str
+  +action : str|None
+  +actionInput : dict
+  +finalAnswer : str|None
+  +is_final() : bool
+}
+
+class TraceStep {
+  +step : int
+  +thought : str
+  +action : str|None
+  +observation : str|None
+}
+
+class ChatResponse {
+  +answer : str
+  +trace : list[TraceStep]
+  +finished : bool
+}
+
+class InMemoryStore {
+  -_docs : dict[int, CoursewareDoc]
+  -_notes : dict[int, Note]
+  +search(query, courseware_id, top_k) : list[SearchHit]
+  +addNote(userId, title, content) : Note
+}
+
+Reasoner <|.. RuleBasedReasoner
+Reasoner <|.. LLMReasoner
+ReActAgent o-- Reasoner : 策略注入
+ReActAgent o-- ToolBox
+ToolBox o-- ToolRegistry
+ToolRegistry o-- Tool : 1..4
+Tool <|-- SearchCoursewareTool
+Tool <|-- GenerateExerciseTool
+Tool <|-- StudyPlanTool
+Tool <|-- ArchiveNoteTool
+ReActAgent ..> StepDecision
+ReActAgent ..> ChatResponse
+ChatResponse *-- TraceStep
+SearchCoursewareTool ..> InMemoryStore
+ArchiveNoteTool ..> InMemoryStore
+
+note bottom of ReActAgent
+  四条安全阀对应方法：
+  轮次上限 → maxSteps 循环边界
+  重复打断 → signature() + seen 集合
+  异常转观察 → execute() 捕获 ToolError
+  必定返回 → abort() 汇聚已得内容
+end note
+@enduml

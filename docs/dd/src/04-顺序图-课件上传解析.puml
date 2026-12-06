@@ -1,0 +1,70 @@
+@startuml 04-顺序图-课件上传解析
+title 课件上传与解析 · 详细顺序图
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 10
+skinparam sequenceMessageAlign center
+
+actor "学生" as U
+boundary "课件页" as P
+control "CoursewareController" as C
+control "CoursewareServiceImpl" as S
+control "FileStorageServiceImpl" as F
+control "AgentClient" as AC
+participant "解析服务" as PS
+database "MySQL" as DB
+
+U -> P : 选择文件并提交
+P -> P : 前端预校验（扩展名、大小）
+P -> C : POST /api/courseware/upload
+
+C -> C : 从 JWT 取 userId
+C -> S : upload(file, userId)
+
+activate S
+S -> S : validateFile()
+note right of S
+  ① 扩展名白名单
+     .pdf .doc .docx
+  ② size ≤ 10MB
+  ③ 非空文件
+  失败抛 BizException(2001/2002)
+end note
+
+alt 校验失败
+  S --> C : throw BizException
+  C --> P : {code:2001, message:"文件类型不支持"}
+  P --> U : 字段下方红色提示
+else 校验通过
+  S -> F : store(file, userId)
+  F -> F : 生成 UUID + 按 userId 分目录
+  F --> S : relativePath
+  S -> DB : insert(courseware{status=0})
+  DB --> S : id
+  S -> AC : async triggerParse(id, path)
+  S --> C : CoursewareVO(status=解析中)
+  C --> P : {code:0, data}
+  P --> U : 表格插入一行「解析中 0%」
+
+  == 异步解析 ==
+  AC -> PS : POST /agent/parse {id, path}
+  activate PS
+  PS -> PS : PyPDF/python-docx 抽取
+  PS -> PS : cleanText() 清洗
+  alt 抽取成功
+    PS -> DB : 写课件文本 + 倒排索引
+    PS -> DB : update status=1, charCount
+    PS --> AC : {ok:true, charCount}
+  else 抽取失败
+    PS -> DB : update status=2, parseMessage
+    PS --> AC : {ok:false, reason}
+  end
+  deactivate PS
+end
+
+== 前端轮询 ==
+loop 每 2 秒，最多 30 次
+  P -> C : GET /api/courseware/list
+  C --> P : 含 status 的列表
+end
+P --> U : 状态变为「已完成」或「失败+原因」
+@enduml

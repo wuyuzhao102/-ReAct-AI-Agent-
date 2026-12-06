@@ -1,0 +1,71 @@
+@startuml 05-顺序图-对话主流程
+title ReAct 对话 · 详细顺序图（含安全阀分支）
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 10
+skinparam sequenceMessageAlign center
+
+actor "学生" as U
+boundary "对话页" as P
+control "ChatController" as C
+control "AgentClient" as AC
+control "ReActAgent" as RA
+control "Reasoner" as R
+control "ToolBox" as TB
+participant "工具" as T
+database "MySQL" as DB
+
+U -> P : 输入问题并发送
+P -> C : POST /api/chat/send {userId, sessionId, coursewareId, question}
+C -> C : JWT 鉴权 + 数据隔离校验
+C -> AC : POST /agent/chat
+AC -> RA : run(question)
+
+activate RA
+RA -> RA : trace=[], seen=set()
+loop step = 1 .. maxSteps(8)
+  RA -> R : decide(step, question, trace, toolbox)
+  R --> RA : StepDecision
+
+  alt decision.is_final
+    RA -> RA : trace.append(thought)
+    RA --> AC : ChatResponse(answer, trace, finished=true)
+    break 结束循环
+  else 需要调用工具
+    RA -> TB : registry.get(action)
+    TB --> RA : Tool
+    RA -> T : run(**actionInput)
+    alt 工具正常
+      T --> RA : observation
+    else 抛 ToolError
+      T --> RA : 异常
+      RA -> RA : observation = "工具调用失败：{msg}"
+    end
+    RA -> RA : trace.append(TraceStep)
+    RA -> RA : key = signature(decision)
+    alt key 已在 seen 中
+      RA --> AC : abort("检测到重复调用", trace)  finished=false
+      break 中止
+    end
+    RA -> RA : seen.add(key)
+  end
+end
+note right of RA
+  四类安全阀：
+  ① 循环上限 → loop 边界
+  ② 重复调用 → signature + seen
+  ③ 工具异常 → 转 observation
+  ④ 必定返回 → abort() 汇总
+end note
+RA --> AC : ChatResponse
+deactivate RA
+
+AC --> C : {answer, trace, finished}
+C -> DB : insert(message{role, content, trace})
+C --> P : 统一返回体
+P -> P : 渲染 Markdown + 轨迹面板
+P --> U : 显示回答与「思考轨迹 · 共 N 轮」
+
+alt finished = false
+  P --> U : 顶部黄色警示条 + 中止原因
+end
+@enduml

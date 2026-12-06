@@ -1,0 +1,54 @@
+@startuml 06-活动图-用户登录鉴权
+title 用户登录与鉴权 · 活动图
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 11
+
+|学生|
+start
+:输入用户名与密码;
+|前端|
+:前端格式校验;
+if (格式合法?) then (否)
+  :字段下方标红提示;
+  stop
+else (是)
+endif
+:POST /api/auth/login;
+|后端 UserController|
+:接收 LoginDTO;
+|UserServiceImpl|
+:selectByUsername(); 
+if (用户存在且未删除?) then (否)
+  :抛 BizException(1004 用户名或密码错误);
+  |前端|
+  :统一提示（不区分账号/密码错）;
+  stop
+else (是)
+endif
+:BCrypt.matches(明文, 哈希);
+if (密码正确?) then (否)
+  :记录失败次数;
+  :抛 BizException(1004);
+  |前端|
+  :提示「密码错误，还可尝试 N 次」;
+  stop
+else (是)
+endif
+:JwtUtil.generate(userId, username);
+:返回 TokenVO{token, displayName};
+|前端|
+:存 token 到 localStorage;
+:跳转课件页;
+|后端 JwtAuthFilter|
+:后续每个请求解析 Authorization;
+if (token 有效?) then (否)
+  :返回 401 {code:1003};
+  |前端|
+  :清除 token，跳登录页;
+  stop
+else (是)
+  :注入 userId 到请求上下文;
+  :放行;
+endif
+stop
+@enduml
