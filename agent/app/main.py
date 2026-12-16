@@ -19,6 +19,7 @@ from fastapi.openapi.utils import get_openapi
 
 from app.config import get_settings
 from app.react.agent import ReActAgent
+from app.react.llm_reasoner import LLMReasoner
 from app.react.reasoner import RuleBasedReasoner
 from app.schemas import ChatRequest, ChatResponse
 from app.store.memory import boot_demo_data
@@ -81,6 +82,7 @@ def health() -> dict:
         "已配置大模型": settings.llm_configured,
         "模型名称": settings.llm_model,
         "最大思考轮次": settings.max_react_steps,
+        "单次对话超时秒数": settings.agent_timeout_seconds,
         "决策方式": "大模型" if settings.llm_configured else "规则引擎",
     }
 
@@ -102,12 +104,27 @@ def list_tools() -> dict:
     }
 
 
+def _build_reasoner():
+    """配置了 API Key 就用大模型决策器（失败/超时自动降级规则引擎）；没配则直接用规则引擎。"""
+    if settings.llm_configured:
+        return LLMReasoner(
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            model=settings.llm_model,
+            timeout=settings.llm_timeout_seconds,
+            temperature=settings.llm_temperature,
+            max_tokens=settings.llm_max_tokens,
+            fallback=RuleBasedReasoner(),
+        )
+    return RuleBasedReasoner()
+
+
 @app.post("/agent/chat", response_model=ChatResponse, tags=["智能体"], summary="发起对话", description="执行一次完整的 ReAct 循环：检索课件 → 生成练习 →（有考试日期则）排计划 → 归档，并返回思考轨迹。")
 def chat(request: ChatRequest) -> ChatResponse:
     """ReAct 对话。
 
-    当前用规则引擎驱动（不依赖大模型），整条链路 —— 检索 → 出题 →（排计划）→ 归档 —— 都能走通。
-    接入大模型后，这里只需把 RuleBasedReasoner 换成 LLMReasoner。
+    配置了大模型 API Key 时由 LLMReasoner 决策；未配置、或调用失败/超时时，
+    自动降级为规则引擎。两条路径共用同一个循环与四个工具。
     """
     toolbox = ToolBox(
         user_id=request.user_id,
@@ -116,8 +133,9 @@ def chat(request: ChatRequest) -> ChatResponse:
     )
     agent = ReActAgent(
         toolbox=toolbox,
-        reasoner=RuleBasedReasoner(),
+        reasoner=_build_reasoner(),
         max_steps=settings.max_react_steps,
+        timeout_seconds=settings.agent_timeout_seconds,
     )
     return agent.run(request.question)
 

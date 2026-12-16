@@ -28,9 +28,14 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_model: str = "deepseek-chat"
+    # 单次调用大模型的超时（秒）；超过即降级到规则引擎
+    llm_timeout_seconds: float = 30.0
+    llm_temperature: float = 0.2
+    llm_max_tokens: int = 2048
 
     # ---------- ReAct 循环 ----------
     max_react_steps: int = 8
+    # 单次对话的总超时（秒），到点带着已有轨迹中止
     agent_timeout_seconds: int = 120
 
     @property

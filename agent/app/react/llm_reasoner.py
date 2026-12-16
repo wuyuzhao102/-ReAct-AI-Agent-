@@ -1,0 +1,295 @@
+"""大模型决策器（LLMReasoner）。
+
+定位：Reasoner 协议的第二种实现（另一种是 RuleBasedReasoner）。
+ReActAgent 只依赖 Reasoner 协议，换决策器不需要改循环与工具层。
+
+契约来源：
+- docs/06《软件详细设计说明书》5.1.3：LLMReasoner —— 调用大模型产生决策（预留，接口已固化）
+- docs/第10组项目需求说明书 4.2：大模型不可用或超时 → 降级为规则引擎完成流程
+
+实现要点：
+1. 工具清单与参数 Schema 直接取自 ToolBox.registry，不在 prompt 里硬编码；
+2. 要求大模型只输出一个 JSON：{thought, action, action_input} 或 {thought, final_answer}；
+3. 模型给出不存在的工具名 / 错误参数时不在这里拦截：照常返回决策，由 ReActAgent
+   把 ToolError 转成 Observation 反馈给下一轮，模型可自行纠正
+   （借鉴 LearnHarness 的「invalid calls return errors the model can correct」）；
+4. 网络错误 / 非 2xx / 超时 / 输出无法解析 → 降级到 RuleBasedReasoner，
+   且同一次请求内保持降级（避免每一步都再超时一次），保证「必定返回」；
+5. API Key 只出现在 Authorization 头里，不进入 prompt，不写日志。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import replace
+from typing import Any
+
+import httpx
+
+from app.react.reasoner import Reasoner, RuleBasedReasoner
+from app.react.types import StepDecision
+from app.schemas import TraceStep
+from app.tools.box import ToolBox
+
+# 单条 Observation 放进 prompt 时的上限，防止课件原文把上下文撑爆
+_MAX_OBSERVATION_CHARS = 2000
+
+_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+
+SYSTEM_PROMPT_HEADER = (
+    "你是 CourseMate 课程学习助手的 ReAct 决策器。"
+    "你需要根据学生的提问和已经执行过的步骤，判断下一步是调用工具，还是给出最终回答。\n\n"
+    "【硬性要求】\n"
+    "1. 涉及课程内容时，必须先调用「课件检索」取得学生课件的原文，再基于原文回答，禁止凭记忆编造；\n"
+    "2. 检索结果为“未找到”时，如实说明没查到，建议学生上传对应课件，不要编造内容；\n"
+    "3. 调用「习题生成」时，把检索到的课件原文放进 context 参数；\n"
+    "4. 资料已经足够回答时，直接给出 final_answer，不要重复调用同一个工具；\n"
+    "5. final_answer 使用 Markdown，引用课件内容时注明《课件名》或课件编号。\n"
+)
+
+
+def _truncate(text: str, limit: int = _MAX_OBSERVATION_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}…（内容过长，已截断，原文共 {len(text)} 字）"
+
+
+def _describe_tool(tool: Any) -> str:
+    """把一个工具渲染成 prompt 片段：名字、描述、参数（类型/必填/默认值/说明）。"""
+    properties = tool.parameters.get("properties", {}) or {}
+    required = set(tool.parameters.get("required", []) or [])
+    lines = [f"- {tool.name}：{tool.description}"]
+    if properties:
+        lines.append("  参数：")
+        for name, spec in properties.items():
+            kind = spec.get("type", "string")
+            need = "必填" if name in required else "可选"
+            default = ""
+            if "default" in spec:
+                default = f"，默认 {spec['default']!r}"
+            lines.append(
+                f"    · {name}（{kind}，{need}{default}）：{spec.get('description', '')}"
+            )
+    return "\n".join(lines)
+
+
+def build_system_prompt(toolbox: ToolBox) -> str:
+    """生成 system prompt：工具清单全部来自注册表，不在这里写死。"""
+    tools = "\n".join(_describe_tool(tool) for tool in toolbox.registry.all())
+    return (
+        SYSTEM_PROMPT_HEADER
+        + "\n【可用工具】\n"
+        + tools
+        + "\n\n【输出格式】\n"
+        + "只输出一个 JSON 对象，不要输出任何额外文字，也不要用 Markdown 代码块包裹。\n"
+        + '调用工具：{"thought": "本轮思考", "action": "工具名", "action_input": {参数对象}}\n'
+        + '任务完成：{"thought": "本轮思考", "final_answer": "完整的 Markdown 回答"}\n'
+    )
+
+
+def build_history_text(question: str, trace: list[TraceStep], step: int) -> str:
+    """把学生提问 + 已有的思考轨迹整理成一条 user 消息。"""
+    parts = [f"【学生提问】\n{question.strip()}"]
+    if trace:
+        blocks = ["【已执行的步骤】"]
+        for item in trace:
+            lines = [f"第 {item.step} 轮", f"思考：{item.thought or '（无）'}"]
+            if item.action:
+                lines.append(f"行动：{item.action}")
+            if item.observation:
+                lines.append("观察：" + _truncate(item.observation))
+            blocks.append("\n".join(lines))
+        parts.append("\n\n".join(blocks))
+    parts.append(f"现在是第 {step} 轮，请输出你的决定（JSON）。")
+    return "\n\n".join(parts)
+
+
+def extract_json_object(text: str) -> dict[str, Any]:
+    """从模型输出里取出 JSON 对象，容忍 ```json 代码块和前后多余文字。"""
+    cleaned = (text or "").strip()
+    fence = _FENCE_RE.search(cleaned)
+    if fence:
+        cleaned = fence.group(1).strip()
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError("大模型输出中没有 JSON 对象") from None
+        try:
+            data = json.loads(cleaned[start : end + 1])
+        except json.JSONDecodeError as exc:
+            raise ValueError("大模型输出的 JSON 无法解析") from exc
+    if not isinstance(data, dict):
+        raise ValueError("大模型输出的 JSON 顶层必须是对象")
+    return data
+
+
+def to_decision(payload: dict[str, Any]) -> StepDecision:
+    """把模型给出的 JSON 转成 StepDecision；结构不合法时抛 ValueError。"""
+    thought = payload.get("thought", "")
+    if not isinstance(thought, str):
+        thought = str(thought)
+    thought = thought.strip()
+
+    answer = payload.get("final_answer")
+    if isinstance(answer, str) and answer.strip():
+        return StepDecision(thought=thought, final_answer=answer.strip())
+
+    action = payload.get("action")
+    if isinstance(action, str) and action.strip():
+        raw_args = payload.get("action_input") or {}
+        if isinstance(raw_args, str):
+            # 有些模型会把 action_input 输出成 JSON 字符串，这里兼容一下
+            try:
+                raw_args = json.loads(raw_args)
+            except json.JSONDecodeError as exc:
+                raise ValueError("action_input 不是合法的 JSON 对象") from exc
+        if not isinstance(raw_args, dict):
+            raise ValueError("action_input 必须是 JSON 对象")
+        return StepDecision(
+            thought=thought, action=action.strip(), action_input=raw_args
+        )
+
+    raise ValueError("大模型输出既没有 action 也没有 final_answer")
+
+
+class LLMReasoner:
+    """调用 OpenAI 兼容的 Chat Completions 接口产生下一步决策。
+
+    一个实例服务一次对话请求；一旦降级就不在同一请求里反复重试大模型。
+    """
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str,
+        model: str,
+        timeout: float = 30.0,
+        temperature: float = 0.2,
+        max_tokens: int = 2048,
+        fallback: Reasoner | None = None,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self.api_key = api_key
+        self.base_url = base_url
+        self.model = model
+        self.timeout = timeout
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.fallback: Reasoner = fallback or RuleBasedReasoner()
+        self._transport = transport
+        self.degraded = False
+        self.last_error = ""
+
+    # ---------------- 对外协议 ----------------
+    def decide(
+        self,
+        *,
+        step: int,
+        question: str,
+        trace: list[TraceStep],
+        toolbox: ToolBox,
+    ) -> StepDecision:
+        if self.degraded:
+            return self._fallback(step, question, trace, toolbox, self.last_error)
+
+        if not (self.api_key or "").strip():
+            self.last_error = "未配置大模型 API Key"
+            self.degraded = True
+            return self._fallback(step, question, trace, toolbox, self.last_error)
+
+        try:
+            messages = self.build_messages(
+                step=step, question=question, trace=trace, toolbox=toolbox
+            )
+            content = self._call_model(messages)
+            decision = to_decision(extract_json_object(content))
+        except Exception as exc:  # noqa: BLE001 模型侧任何异常都必须降级，保证必定返回
+            self.last_error = self._safe_reason(exc)
+            self.degraded = True
+            return self._fallback(step, question, trace, toolbox, self.last_error)
+
+        # FR-AGENT-02：回答前必须先检索课件 —— 首轮强制从「课件检索」开始
+        if not trace and decision.action != "课件检索":
+            return StepDecision(
+                thought=(decision.thought or "按流程先检索课件原文")
+                + "\n（首轮必须先检索课件，已自动改为调用「课件检索」。）",
+                action="课件检索",
+                action_input={"keyword": question.strip()},
+            )
+        return decision
+
+    # ---------------- Prompt 组装 ----------------
+    def build_messages(
+        self,
+        *,
+        step: int,
+        question: str,
+        trace: list[TraceStep],
+        toolbox: ToolBox,
+    ) -> list[dict[str, str]]:
+        return [
+            {"role": "system", "content": build_system_prompt(toolbox)},
+            {
+                "role": "user",
+                "content": build_history_text(question, trace, step),
+            },
+        ]
+
+    # ---------------- HTTP ----------------
+    @property
+    def endpoint(self) -> str:
+        base = (self.base_url or "").strip().rstrip("/")
+        if base.endswith("/chat/completions"):
+            return base
+        return f"{base}/chat/completions"
+
+    def _call_model(self, messages: list[dict[str, str]]) -> str:
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "stream": False,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        with httpx.Client(timeout=self.timeout, transport=self._transport) as client:
+            response = client.post(self.endpoint, json=payload, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise ValueError("大模型返回格式不符合 OpenAI 兼容协议") from exc
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("大模型返回了空内容")
+        return content
+
+    # ---------------- 降级 ----------------
+    def _fallback(
+        self,
+        step: int,
+        question: str,
+        trace: list[TraceStep],
+        toolbox: ToolBox,
+        reason: str,
+    ) -> StepDecision:
+        decision = self.fallback.decide(
+            step=step, question=question, trace=trace, toolbox=toolbox
+        )
+        note = f"（大模型暂不可用，已降级为规则引擎：{reason or '未知原因'}）"
+        thought = f"{decision.thought}\n{note}" if decision.thought else note
+        return replace(decision, thought=thought)
+
+    def _safe_reason(self, exc: Exception) -> str:
+        text = f"{type(exc).__name__}: {exc}".strip()
+        if self.api_key:
+            text = text.replace(self.api_key, "***")
+        return text[:200]
