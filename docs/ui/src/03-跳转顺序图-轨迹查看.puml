@@ -1,0 +1,49 @@
+@startuml 03-跳转顺序图-轨迹查看
+title 界面跳转顺序图二：思考轨迹的展开与追问
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 11
+
+actor "学生" as U
+boundary "对话页" as P
+boundary "上下文侧栏" as S
+control "业务服务" as BE
+
+== 展开思考轨迹 ==
+U -> P : 点击「思考轨迹 · 共 4 轮」
+P -> P : 切换折叠状态（展开）
+P -> P : 按 trace 数组逐条渲染
+note right of P
+  每一步渲染三行：
+  · 思考（蓝色标签）
+  · 行动（绿色标签 + 工具名）
+  · 观察（橙色标签 + 结果摘要）
+end note
+P --> U : 显示 4 轮完整轨迹
+U -> P : 再次点击
+P -> P : 折叠，仅保留标题行
+P --> U : 收起
+
+== 查看工具详情 ==
+U -> S : 查看「可用工具」卡片
+S --> U : 列出四个工具及说明
+U -> S : 查看「当前上下文」
+S --> U : 检索命中数、决策方式、安全阀状态
+
+== 追问 ==
+U -> P : 在输入框输入「洛必达法则什么时候不能用？」
+P -> P : 携带 sessionId 组织请求
+P -> BE : POST /api/chat/send
+BE --> P : {answer, trace, finished}
+P -> P : 追加新消息气泡
+P --> U : 滚动到最新回答
+
+alt 服务返回 finished = false
+  P -> P : 在回答顶部插入黄色警示条
+  P --> U : 提示「本次回答未完成」+ 中止原因
+end
+
+== 跳转档案 ==
+U -> P : 点击回答中的「笔记 #47」
+P -> P : 路由到 /archive?noteId=47
+P --> U : 档案页直接打开该笔记详情
+@enduml

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>CourseMate · 登录</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  body { display: grid; place-items: center; min-height: 100vh;
+         background: linear-gradient(135deg, #eef3ff 0%, #f7f9fd 50%, #eef7f3 100%); }
+  .login-wrap { display: flex; width: 880px; height: 520px;
+                background: #fff; border-radius: 18px; overflow: hidden;
+                box-shadow: 0 20px 60px rgba(31,78,121,.16); }
+  .login-left { width: 46%; padding: 46px 40px;
+                background: linear-gradient(150deg, #2f6fed, #1e4fc4 60%, #16388f);
+                color: #fff; display: flex; flex-direction: column; }
+  .brand { display: flex; align-items: center; gap: 11px; margin-bottom: 40px; }
+  .brand-mark { width: 40px; height: 40px; border-radius: 11px;
+                background: rgba(255,255,255,.2); display: grid; place-items: center;
+                font-size: 19px; font-weight: 700; }
+  .brand-name { font-size: 17px; font-weight: 700; }
+  .login-left h1 { font-size: 25px; line-height: 1.42; font-weight: 700; margin-bottom: 14px; }
+  .login-left h1 em { font-style: normal; color: #ffd76e; }
+  .login-left p { font-size: 13px; line-height: 1.85; color: rgba(255,255,255,.82); }
+  .feature-list { margin-top: auto; display: flex; flex-direction: column; gap: 13px; }
+  .feature { display: flex; gap: 11px; align-items: flex-start; font-size: 12.5px;
+             color: rgba(255,255,255,.9); }
+  .feature-ico { width: 24px; height: 24px; border-radius: 7px; flex-shrink: 0;
+                 background: rgba(255,255,255,.16); display: grid; place-items: center; font-size: 12px; }
+
+  .login-right { flex: 1; padding: 54px 52px; display: flex; flex-direction: column; }
+  .tabs { display: flex; gap: 26px; border-bottom: 1px solid var(--border); margin-bottom: 30px; }
+  .tab { padding: 0 0 12px; font-size: 14.5px; font-weight: 600; color: var(--text-light);
+         cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tab.active { color: var(--primary); border-bottom-color: var(--primary); }
+  .field { margin-bottom: 18px; }
+  .field label { display: block; font-size: 12.5px; font-weight: 600;
+                 color: var(--text-sub); margin-bottom: 7px; }
+  .field-row { display: flex; justify-content: space-between; align-items: center; }
+  .link { color: var(--primary); font-size: 12px; text-decoration: none; font-weight: 600; }
+  .btn-block { width: 100%; justify-content: center; padding: 11px; font-size: 14px; margin-top: 6px; }
+  .hint { margin-top: 20px; font-size: 12px; color: var(--text-light); text-align: center; }
+  .err { margin-top: 9px; font-size: 12px; color: var(--danger); display: flex; gap: 5px; align-items: center; }
+  .footer-note { margin-top: auto; font-size: 11.5px; color: var(--text-light); text-align: center; }
+</style>
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-left">
+    <div class="brand">
+      <div class="brand-mark">课</div>
+      <div class="brand-name">CourseMate</div>
+    </div>
+    <h1>让 AI 只讲<br><em>你课件里</em>的知识</h1>
+    <p>上传你的课程讲义，AI 先检索课件原文、再回答问题。<br>每条结论都可溯源，不再编造课本上没有的内容。</p>
+    <div class="feature-list">
+      <div class="feature"><span class="feature-ico">📖</span><span>基于课件原文作答，降低知识幻觉</span></div>
+      <div class="feature"><span class="feature-ico">🧠</span><span>ReAct 循环自动拆解复习任务</span></div>
+      <div class="feature"><span class="feature-ico">🗂️</span><span>笔记错题自动归档，考前统一回看</span></div>
+    </div>
+  </div>
+
+  <div class="login-right">
+    <div class="tabs">
+      <div class="tab active">登录</div>
+      <div class="tab">注册</div>
+    </div>
+    <div class="field">
+      <label>邮箱 / 用户名</label>
+      <input class="input" value="202406120225@stu.edu.cn">
+    </div>
+    <div class="field">
+      <div class="field-row">
+        <label>密码</label>
+        <a class="link" href="#">忘记密码？</a>
+      </div>
+      <input class="input" type="password" value="········">
+      <div class="err">⚠ 密码错误，还可尝试 4 次</div>
+    </div>
+    <button class="btn btn-primary btn-block">登 录</button>
+    <div class="hint">还没有账号？点击上方「注册」创建</div>
+    <div class="footer-note">CourseMate · 软件工程课程设计 · 第 10 组</div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>CourseMate · 知识图谱</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .kg-layout { display: grid; grid-template-columns: 1fr 330px; gap: 20px; height: calc(100vh - 108px); }
+  .graph-area { position: relative; overflow: hidden; background: #fbfcfe; }
+  .graph-canvas { position: absolute; inset: 0; }
+
+  .gnode {
+    position: absolute; transform: translate(-50%, -50%);
+    padding: 8px 15px; border-radius: 20px; font-size: 12.5px; font-weight: 600;
+    background: #fff; border: 1.6px solid #d5e0f2; color: #374151;
+    box-shadow: 0 2px 10px rgba(31,78,121,.07); cursor: pointer; white-space: nowrap;
+    transition: all .18s;
+  }
+  .gnode:hover { border-color: var(--primary); color: var(--primary); }
+  .gnode.root { background: linear-gradient(135deg, var(--primary), #5b8def);
+                color: #fff; border-color: transparent; font-size: 13.5px;
+                padding: 10px 20px; box-shadow: 0 6px 20px rgba(47,111,237,.3); }
+  .gnode.mastered { border-color: #b7e4c9; background: #f2fbf6; color: #15803d; }
+  .gnode.weak { border-color: #f5cf9a; background: #fffaf1; color: #b45309; }
+  .gnode.unknow { border-color: #e3e8f0; background: #fafbfd; color: var(--text-light); }
+
+  .graph-legend {
+    position: absolute; left: 18px; bottom: 18px; background: #fff;
+    border: 1px solid var(--border); border-radius: 9px; padding: 11px 14px;
+    font-size: 11.5px; display: flex; flex-direction: column; gap: 7px;
+    box-shadow: var(--shadow-sm);
+  }
+  .lg { display: flex; align-items: center; gap: 7px; color: var(--text-sub); }
+  .lg i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+
+  .graph-tools { position: absolute; right: 18px; top: 18px; display: flex;
+                 flex-direction: column; gap: 6px; }
+  .gtool { width: 32px; height: 32px; border-radius: 8px; background: #fff;
+           border: 1px solid var(--border); display: grid; place-items: center;
+           font-size: 14px; cursor: pointer; color: var(--text-sub);
+           box-shadow: var(--shadow-sm); }
+  .gtool:hover { color: var(--primary); border-color: #c9d8f0; }
+
+  .detail-item { padding: 11px 0; border-bottom: 1px solid #f2f5f9; }
+  .detail-item:last-child { border-bottom: none; }
+  .dk { font-size: 11.5px; color: var(--text-light); margin-bottom: 3px; }
+  .dv { font-size: 13px; font-weight: 600; }
+  .chain { display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+           font-size: 11.5px; margin-top: 7px; }
+  .chain span { background: #f3f6fb; padding: 3px 8px; border-radius: 5px; color: var(--text-sub); }
+  .chain b { color: var(--primary); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="assets/layout.js"></script>
+<script>
+document.getElementById("app").innerHTML = `
+${renderSidebar("graph")}
+<div class="main">
+  <div class="topbar">
+    <div>
+      <div class="page-title">知识图谱</div>
+      <div class="page-desc">按课件小节组织知识点，标注掌握程度与推导关系</div>
+    </div>
+    <div class="topbar-right">
+      <select class="input" style="width:150px">
+        <option>高等数学（上）</option>
+        <option>概率论</option>
+        <option>全部课程</option>
+      </select>
+      <span class="tag tag-blue">18 个知识点</span>
+    </div>
+  </div>
+
+  <div class="content">
+    <div class="kg-layout">
+      <div class="card graph-area">
+        <div class="graph-canvas">
+          <!-- 连线层 -->
+          <svg style="position:absolute;inset:0;width:100%;height:100%">
+            <defs>
+              <marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                <path d="M0,0 L0,6 L7,3 z" fill="#c2cfe4"/>
+              </marker>
+            </defs>
+            <g stroke="#c2cfe4" stroke-width="1.6" fill="none" marker-end="url(#ar)">
+              <path d="M 400 96 C 400 150, 210 160, 210 205"/>
+              <path d="M 400 96 C 400 150, 400 160, 400 205"/>
+              <path d="M 400 96 C 400 150, 590 160, 590 205"/>
+              <path d="M 210 240 C 210 290, 130 300, 130 345"/>
+              <path d="M 210 240 C 210 290, 290 300, 290 345"/>
+              <path d="M 400 240 C 400 290, 400 300, 400 345"/>
+              <path d="M 590 240 C 590 290, 510 300, 510 345"/>
+              <path d="M 590 240 C 590 290, 680 300, 680 345"/>
+              <path d="M 400 380 C 400 425, 400 435, 400 470"/>
+              <path d="M 290 380 C 290 425, 300 435, 300 470"/>
+            </g>
+          </svg>
+
+          <!-- 节点 -->
+          <div class="gnode root" style="left:400px;top:96px">第一章 极限</div>
+
+          <div class="gnode mastered" style="left:210px;top:222px">极限的定义</div>
+          <div class="gnode weak" style="left:400px;top:222px">两个重要极限</div>
+          <div class="gnode mastered" style="left:590px;top:222px">洛必达法则</div>
+
+          <div class="gnode mastered" style="left:130px;top:362px">ε-δ 语言</div>
+          <div class="gnode unknow" style="left:290px;top:362px">无穷小比较</div>
+          <div class="gnode weak" style="left:400px;top:362px">等价无穷小</div>
+          <div class="gnode mastered" style="left:510px;top:362px">0/0 型未定式</div>
+          <div class="gnode unknow" style="left:680px;top:362px">∞/∞ 型未定式</div>
+
+          <div class="gnode unknow" style="left:300px;top:487px">夹逼准则</div>
+          <div class="gnode weak" style="left:400px;top:487px">泰勒展开（延伸）</div>
+        </div>
+
+        <div class="graph-legend">
+          <div class="lg"><i style="background:#16a34a"></i>已掌握</div>
+          <div class="lg"><i style="background:#d97706"></i>薄弱（错过题）</div>
+          <div class="lg"><i style="background:#cbd5e1"></i>未涉及</div>
+        </div>
+
+        <div class="graph-tools">
+          <div class="gtool">＋</div>
+          <div class="gtool">－</div>
+          <div class="gtool">⛶</div>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px;overflow-y:auto">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">🎯 两个重要极限</div>
+            <span class="tag tag-amber" style="margin-left:auto">薄弱</span>
+          </div>
+          <div class="card-body" style="padding:6px 18px 14px">
+            <div class="detail-item">
+              <div class="dk">所属课件</div>
+              <div class="dv">高等数学（上）第一章 极限.pdf · 1.2 节</div>
+            </div>
+            <div class="detail-item">
+              <div class="dk">掌握情况</div>
+              <div class="dv" style="color:var(--warning)">做过 5 题 · 错 2 题（正确率 60%）</div>
+            </div>
+            <div class="detail-item">
+              <div class="dk">推导来源</div>
+              <div class="chain">
+                <span>第一章 极限</span> → <b>两个重要极限</b>
+              </div>
+            </div>
+            <div class="detail-item">
+              <div class="dk">关联错题</div>
+              <div class="dv" style="font-weight:400;font-size:12.5px">#12 求 lim(x→0) sin3x/x —— 等价无穷小未替换</div>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:14px">
+              <button class="btn btn-primary btn-sm">针对此点提问</button>
+              <button class="btn btn-ghost btn-sm">查看相关对话</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div class="card-title">📊 本章掌握度</div></div>
+          <div class="card-body" style="padding:14px 18px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">
+              <span class="muted">已掌握 8 个</span><span style="color:var(--success);font-weight:700">44%</span>
+            </div>
+            <div style="height:7px;background:#eef1f6;border-radius:5px;overflow:hidden;margin-bottom:14px">
+              <div style="width:44%;height:100%;background:linear-gradient(90deg,#16a34a,#4ade80);border-radius:5px"></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">
+              <span class="muted">薄弱 3 个</span><span style="color:var(--warning);font-weight:700">17%</span>
+            </div>
+            <div style="height:7px;background:#eef1f6;border-radius:5px;overflow:hidden">
+              <div style="width:17%;height:100%;background:linear-gradient(90deg,#d97706,#fbbf24);border-radius:5px"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>`;
+</script>
+</body>
+</html>

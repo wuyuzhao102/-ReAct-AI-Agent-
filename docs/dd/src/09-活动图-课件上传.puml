@@ -1,0 +1,57 @@
+@startuml 09-活动图-课件上传
+title 课件上传与解析 · 活动图
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 11
+
+|学生|
+start
+:选择 PDF/Word 文件;
+|前端|
+:预校验扩展名与大小;
+if (预校验通过?) then (否)
+  :字段下方红色提示;
+  stop
+else (是)
+endif
+:POST /api/courseware/upload;
+|后端 CoursewareController|
+:从 JWT 解析 userId;
+:调用 validateFile();
+if (扩展名白名单?) then (否)
+  :抛 BizException(2001);
+  |前端|
+  :提示「文件类型不支持」;
+  stop
+else (是)
+endif
+if (size <= 10MB?) then (否)
+  :抛 BizException(2002);
+  |前端|
+  :提示「文件超过 10MB」;
+  stop
+else (是)
+endif
+|FileStorageService|
+:生成 UUID 文件名;
+:保存到 uploads/{userId}/;
+|CoursewareServiceImpl|
+:insert t_courseware (status=0);
+:异步触发解析;
+|前端|
+:表格插入一行「解析中 0%」;
+:每 2 秒轮询状态;
+|解析服务|
+:PyPDF 抽取文本;
+:cleanText 清洗;
+if (抽取成功?) then (否)
+  :update status=2, 记录原因;
+  |前端|
+  :显示红色「解析失败」+ 原因;
+else (是)
+  :写 t_courseware_text;
+  :update status=1, charCount;
+  |前端|
+  :显示绿色「已完成」;
+endif
+stop
+@enduml

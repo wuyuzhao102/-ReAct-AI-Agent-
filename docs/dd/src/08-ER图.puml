@@ -1,0 +1,103 @@
+@startuml 08-ER图
+title 数据库 ER 图
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 10
+skinparam classAttributeIconSize 0
+
+entity "t_user 用户表" as user {
+  * id : BIGINT <<PK>>
+  --
+  * username : VARCHAR(64) <<UK>>
+  * password_hash : VARCHAR(100)
+  display_name : VARCHAR(64)
+  * created_at : DATETIME
+  * deleted : TINYINT
+}
+
+entity "t_courseware 课件表" as cw {
+  * id : BIGINT <<PK>>
+  --
+  * user_id : BIGINT <<FK>>
+  * file_name : VARCHAR(255)
+  * file_path : VARCHAR(512)
+  * file_size : INT
+  course_name : VARCHAR(64)
+  * parse_status : TINYINT
+  parse_message : VARCHAR(255)
+  char_count : INT
+  * created_at : DATETIME
+  * deleted : TINYINT
+}
+
+entity "t_courseware_text 课件文本表" as cwt {
+  * id : BIGINT <<PK>>
+  --
+  * courseware_id : BIGINT <<FK>>
+  * seq : INT
+  * section : VARCHAR(128)
+  * content : TEXT
+}
+
+entity "t_conversation 会话表" as conv {
+  * id : BIGINT <<PK>>
+  --
+  * user_id : BIGINT <<FK>>
+  courseware_id : BIGINT <<FK>>
+  title : VARCHAR(128)
+  * created_at : DATETIME
+}
+
+entity "t_message 消息表" as msg {
+  * id : BIGINT <<PK>>
+  --
+  * conversation_id : BIGINT <<FK>>
+  * role : VARCHAR(16)
+  * content : MEDIUMTEXT
+  trace_json : MEDIUMTEXT
+  * created_at : DATETIME
+}
+
+entity "t_note 笔记表" as note {
+  * id : BIGINT <<PK>>
+  --
+  * user_id : BIGINT <<FK>>
+  conversation_id : BIGINT <<FK>>
+  * title : VARCHAR(128)
+  * content : MEDIUMTEXT
+  * created_at : DATETIME
+  * deleted : TINYINT
+}
+
+entity "t_wrong_question 错题表" as wq {
+  * id : BIGINT <<PK>>
+  --
+  * user_id : BIGINT <<FK>>
+  courseware_id : BIGINT <<FK>>
+  * question : TEXT
+  answer : TEXT
+  analysis : TEXT
+  * created_at : DATETIME
+}
+
+entity "t_knowledge_node 知识点表" as kn {
+  * id : BIGINT <<PK>>
+  --
+  * courseware_id : BIGINT <<FK>>
+  * name : VARCHAR(128)
+  parent_id : BIGINT <<FK>>
+  mastery_level : TINYINT
+  accuracy : DECIMAL(5,2)
+}
+
+user ||--o{ cw : "1:N 拥有"
+user ||--o{ conv : "1:N 发起"
+user ||--o{ note : "1:N 归档"
+user ||--o{ wq : "1:N 记录"
+cw ||--o{ cwt : "1:N 含文本"
+cw ||--o{ conv : "1:N 作为依据"
+cw ||--o{ wq : "1:N 来源"
+cw ||--o{ kn : "1:N 知识点"
+conv ||--o{ msg : "1:N 包含消息"
+conv ||--o{ note : "1:N 产出笔记"
+kn ||--o{ kn : "自关联 父子"
+@enduml

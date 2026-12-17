@@ -1,0 +1,75 @@
+@startuml 03-模块架构图
+title 模块架构图（分层与调用关系）
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 11
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+
+package "前端 frontend" {
+  [登录页] as F1
+  [课件页] as F2
+  [对话页] as F3
+  [档案页] as F4
+  [API 封装层] as FA
+}
+
+package "后端 backend" {
+  [JWT 过滤器] as B0
+  [UserController] as B1
+  [CoursewareController] as B2
+  [ChatController] as B3
+  [ArchiveController] as B4
+  [UserService] as S1
+  [CoursewareService] as S2
+  [ArchiveService] as S4
+  [FileStorageService] as SF
+  [MyBatis Mapper] as M
+}
+
+package "智能体 agent" {
+  [FastAPI 入口] as A0
+  [ReActAgent] as A1
+  [Reasoner] as A2
+  [ToolBox] as A3
+  [四工具] as A4
+  [课件解析服务] as A5
+}
+
+database "MySQL" as DB
+folder "文件存储" as FS
+cloud "大模型 API" as LLM
+
+F1 --> FA
+F2 --> FA
+F3 --> FA
+F4 --> FA
+FA --> B0 : /api/**
+B0 --> B1
+B0 --> B2
+B0 --> B3
+B0 --> B4
+B1 --> S1
+B2 --> S2
+B4 --> S4
+S2 --> SF
+S1 --> M
+S2 --> M
+S4 --> M
+M --> DB
+SF --> FS
+B3 --> A0 : /agent/**
+A0 --> A1
+A1 --> A2
+A1 --> A3
+A3 --> A4
+A4 --> DB
+A4 --> LLM
+A5 --> DB
+S2 ..> A5 : 触发解析
+
+note right of A1
+  后端不实现推理，
+  智能体不改业务表结构，
+  二者以 JSON 契约通信
+end note
+@enduml
