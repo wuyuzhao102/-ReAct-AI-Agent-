@@ -9,7 +9,7 @@
 | :--- | :--- |
 | Web 框架 | FastAPI + Uvicorn |
 | Agent 框架 | LangChain（ReAct Agent） |
-| 文档解析 | PyPDF（PDF）、python-docx（Word） |
+| 文档解析 | PyPDF（PDF）、python-docx（.docx）、olefile（旧版 .doc） |
 | 大模型 | DeepSeek / 通义千问（OpenAI 兼容接口） |
 | 文本检索 | 先用简单关键词 / TF-IDF，后期可升级向量检索 |
 | 配置 | `.env` + python-dotenv |
@@ -59,7 +59,7 @@ agent/
 │   ├── schemas.py                # ✅ 与 Java 层的数据契约
 │   ├── parsers/
 │   │   ├── cleaner.py            # ✅ 课件文本清洗
-│   │   ├── extractor.py          # ✅ PDF / Word 文本提取（pypdf / python-docx）
+│   │   ├── extractor.py          # ✅ PDF / Word 文本提取（pypdf / python-docx / olefile）
 │   │   ├── sections.py           # ✅ 小节 / 段落切分（解析与出题共用）
 │   │   └── pipeline.py           # ✅ 解析流程：解析 → 清洗 → 分节 → 写入检索索引
 │   ├── store/
@@ -133,7 +133,7 @@ ChatResponse { answer(Markdown), trace[思考轨迹], finished }
 ```
 
 - `filePath` 为相对路径时以 `UPLOAD_ROOT`（默认 `uploads`）为基准；也接受绝对路径。相对路径禁止跳出根目录。
-- 支持 `.pdf`（pypdf）与 `.docx`（python-docx）；旧版 `.doc` 返回可读失败原因，需另存为 `.docx`。
+- 支持 `.pdf`（pypdf）、`.docx`（python-docx）与旧版 `.doc`（olefile 解析 Word 97-2003 片段表）；加密文档、损坏文件、Word 95 及更早版本返回可读失败原因。
 
 **响应**（解析失败同样返回 200，用 `parseStatus` 区分）
 

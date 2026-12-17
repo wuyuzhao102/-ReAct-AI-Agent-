@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from docx import Document
 from fastapi.testclient import TestClient
@@ -11,6 +13,12 @@ from app.store.memory import store
 from app.tools.box import ToolBox
 
 client = TestClient(main.app)
+
+SAMPLE_DOC = (
+    Path(__file__).resolve().parents[2]
+    / "docs"
+    / "202406120225伍宇钊软工2402 软件实验报告册(软件工程).doc"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -179,7 +187,7 @@ def test_parse_empty_document_reports_scanned_reason(upload_dir):
     assert body["indexed"] is False
 
 
-def test_parse_legacy_doc_reports_reason(upload_dir):
+def test_parse_corrupt_doc_reports_reason(upload_dir):
     folder = upload_dir / "7"
     folder.mkdir()
     (folder / "old.doc").write_bytes(b"not-a-docx")
@@ -197,7 +205,27 @@ def test_parse_legacy_doc_reports_reason(upload_dir):
     assert resp.status_code == 200
     body = resp.json()
     assert body["parseStatus"] == 2
-    assert ".docx" in body["parseMessage"]
+    assert "Word 文件无法读取" in body["parseMessage"]
+
+
+@pytest.mark.skipif(not SAMPLE_DOC.is_file(), reason="仓库中没有示例 .doc 文件")
+def test_parse_real_doc_sample(upload_dir):
+    resp = client.post(
+        "/agent/parse",
+        json={
+            "coursewareId": 121,
+            "userId": 7,
+            "filePath": str(SAMPLE_DOC),
+            "fileName": "实验报告册.doc",
+        },
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["parseStatus"] == 1
+    assert body["charCount"] > 1000
+    assert body["paragraphs"]
+    assert any("实验报告" in title for title in body["sections"])
 
 
 def test_parse_rejects_path_traversal(upload_dir):
