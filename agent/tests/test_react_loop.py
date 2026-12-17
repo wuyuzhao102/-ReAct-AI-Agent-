@@ -55,6 +55,11 @@ def test_rule_reasoner_completes_full_chain():
     assert len(result.trace) == 4  # 3 次工具 + 1 次收尾
     assert "课件里的依据" in result.answer
     assert "配套练习" in result.answer
+    # 智能体只提交草稿，不声称已经落库
+    assert result.archive is not None
+    assert result.archive.title.startswith("复习资料：")
+    assert "等待业务层保存" in result.answer
+    assert "已归档：" not in result.answer
 
 
 def test_rule_reasoner_adds_plan_when_exam_date_given():
@@ -100,8 +105,9 @@ def test_repeated_call_is_blocked_before_tool_execution():
 
     assert result.finished is False
     assert "重复调用" in result.answer
-    # 第二次调用没有真正执行工具，笔记只写入了一条
-    assert len(store.list_notes(1)) == 1
+    # 第二次调用没有真正执行工具，只保留了一条待业务层保存的归档草稿
+    assert result.archive is not None
+    assert result.archive.title == "极限笔记"
     assert "已拦截" in result.trace[1].observation
 
 
@@ -244,7 +250,7 @@ def test_slow_decision_times_out_without_executing_tool():
     assert result.finished is False
     assert "超时" in result.answer
     assert len(result.trace) == 1
-    assert store.list_notes(1) == []
+    assert result.archive is None
 
 
 def test_passes_remaining_time_to_reasoner():

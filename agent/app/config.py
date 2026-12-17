@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.2
     llm_max_tokens: int = 2048
 
+    # ---------- 业务层只读索引 ----------
+    # Java 业务层地址；首次对话时从 /api/internal/agent/courseware-index 拉取已解析段落
+    backend_base_url: str = "http://localhost:8080"
+    # 非本机部署时与 Java 端一起配置 INTERNAL_API_TOKEN
+    internal_api_token: str = ""
+    backend_sync_timeout_seconds: float = 3.0
+
     # ---------- ReAct 循环 ----------
     max_react_steps: int = 8
     # 单次对话的总超时（秒），到点带着已有轨迹中止。

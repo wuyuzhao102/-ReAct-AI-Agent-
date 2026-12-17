@@ -1,6 +1,6 @@
 # 🐍 agent · Python 智能体模块（ReAct Agent）
 
-> **负责人**：成员 3 ｜ **工作分支**：`feature/agent` ｜ **状态**：🚧 开发中（规则 + 大模型双决策器、课件解析已就绪）
+> **负责人**：成员 3 ｜ **工作分支**：`feature/agent` ｜ **状态**：✅ 规则 + 大模型双决策器、课件解析、索引恢复与归档草稿已就绪
 > 🔥 **这是本项目的核心亮点模块**，也是答辩时最容易被追问的部分。
 
 ## 技术栈
@@ -37,7 +37,7 @@
 | `课件检索` | 在用户课件的文本索引中检索知识点 | `keyword`、`courseware_id` |
 | `习题生成` | 基于课件原文生成练习题与解析 | `context`、`count`、`difficulty` |
 | `备考计划` | 按考试时间与薄弱点排备考计划 | `exam_date`、`weak_points` |
-| `笔记归档` | 把产出归档进学习档案 | `title`、`content` |
+| `笔记归档` | 校验并提交归档草稿给 Java 业务层（不直接写库） | `title`、`content` |
 
 ## 防死循环设计（必做）
 
@@ -63,7 +63,8 @@ agent/
 │   │   ├── sections.py           # ✅ 小节 / 段落切分（解析与出题共用）
 │   │   └── pipeline.py           # ✅ 解析流程：解析 → 清洗 → 分节 → 写入检索索引
 │   ├── store/
-│   │   └── memory.py             # ✅ 内存数据层（接 MySQL 后替换）
+│   │   ├── memory.py             # ✅ 课件/段落内存索引（按用户隔离）
+│   │   └── backend_sync.py       # ✅ 重启后从 Java 业务层恢复课件索引
 │   ├── tools/
 │   │   ├── base.py               # ✅ 工具定义与注册表
 │   │   ├── box.py                # ✅ 按用户绑定工具箱
@@ -83,7 +84,8 @@ agent/
     ├── test_llm_reasoner.py      # ✅ 大模型决策器（离线 Mock）
     ├── test_parse.py             # ✅ 课件解析接口（PDF/Word、失败原因、用户隔离）
     ├── test_sections.py          # ✅ 小节与段落切分
-    └── test_cleaner.py           # ✅ 文本清洗
+    ├── test_cleaner.py           # ✅ 文本清洗
+    └── test_backend_sync.py      # ✅ 重启后索引恢复
 ```
 
 ## ReAct 循环怎么跑
@@ -96,7 +98,7 @@ ReActAgent 循环（最多 max_react_steps 轮，单次对话总超时 agent_tim
   ├─ ToolBox 执行工具    →  Observation
   └─ 安全阀：轮次上限 / 重复调用打断 / 工具异常转观察 / 总超时 / 必定返回
   ↓
-ChatResponse { answer(Markdown), trace[思考轨迹], finished }
+ChatResponse { answer(Markdown), trace[思考轨迹], finished, archive[待业务层保存的归档草稿] }
 ```
 
 `trace` 是答辩亮点：前端可以把每一步 Thought / Action / Observation 展开给学生看。
@@ -155,8 +157,9 @@ ChatResponse { answer(Markdown), trace[思考轨迹], finished }
 
 - `parseStatus`：`1` 已完成 / `2` 解析失败（`parseMessage` 为中文原因，如「未提取到文字（疑似扫描件）」）。
 - `sections`：按出现顺序去重的课件小节标题；`paragraphs`：按小节切好的段落（`seq` 从 1 开始）。
-  业务层可用 `paragraphs` 写入 `t_courseware_text`、用 `sections` 生成 `t_knowledge_node` 子节点（当前后端仅写了根节点）。
+  Java 业务层用 `paragraphs` 写入 `t_courseware_text`，并用 `sections` 生成 `t_knowledge_node` 根节点与小节子节点。
 - 解析成功后文本进入内存索引，`课件检索` 工具按 `userId` 隔离，只能检索到本人课件；检索结果的引用行会带上小节名。
+- Agent 重启后内存索引为空；首次 `POST /agent/chat` 会通过 `BACKEND_BASE_URL` 调用 Java 内部接口 `/api/internal/agent/courseware-index`，从 `t_courseware_text` 恢复该用户的段落索引，无需重新解析。非本机部署时两端配置相同的 `INTERNAL_API_TOKEN`。
 
 **移除索引：`DELETE /agent/courseware/{coursewareId}?userId=7`**
 
@@ -167,6 +170,13 @@ ChatResponse { answer(Markdown), trace[思考轨迹], finished }
 ```
 
 `removed=false` 表示索引里本来没有这份课件（或归属不匹配），重复调用是安全的。
+
+## 笔记归档边界（Java 为唯一写入方）
+
+- `笔记归档` 工具不再写内存笔记，也不生成自增的假笔记编号；它只校验标题/正文并把草稿交给 `ChatResponse.archive`。
+- 工具观察返回“已提交归档请求：笔记《标题》，等待业务层保存。”，最终回答不会声称“已归档”。
+- Java 业务层写入 `t_note` 后，会把 trace 与回答中的观察替换为“已归档：笔记 #真实编号《标题》”；写入失败则替换为“归档失败：原因，笔记未保存。”
+- 内存 `store` 只保存课件索引，不再保存笔记。
 
 
 ## 本地运行（VS Code）

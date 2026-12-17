@@ -77,7 +77,10 @@ class ReActAgent:
             if decision.is_final:
                 trace.append(TraceStep(step=step, thought=decision.thought))
                 return ChatResponse(
-                    answer=decision.final_answer or "", trace=trace, finished=True
+                    answer=decision.final_answer or "",
+                    trace=trace,
+                    finished=True,
+                    archive=self.toolbox.archive_draft,
                 )
 
             # 安全阀 2：先查重再执行，重复的那次不真正调用工具（避免重复归档等副作用）
@@ -163,9 +166,13 @@ class ReActAgent:
         body = json.dumps(decision.action_input or {}, ensure_ascii=False, sort_keys=True)
         return f"{decision.action}::{body}"
 
-    @staticmethod
-    def _abort(reason: str, trace: list[TraceStep]) -> ChatResponse:
+    def _abort(self, reason: str, trace: list[TraceStep]) -> ChatResponse:
         collected = [t.observation for t in trace if t.observation and len(t.observation) > 20]
         body = "\n\n---\n\n".join(collected) if collected else "（没有可用的中间结果）"
         answer = f"### ⚠️ 本次回答未完成\n\n{reason}\n\n以下是已经拿到的内容：\n\n{body}"
-        return ChatResponse(answer=answer, trace=trace, finished=False)
+        return ChatResponse(
+            answer=answer,
+            trace=trace,
+            finished=False,
+            archive=self.toolbox.archive_draft,
+        )

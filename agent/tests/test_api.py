@@ -65,6 +65,11 @@ def test_chat_accepts_java_camel_case_contract():
     assert actions[:2] == ["课件检索", "习题生成"]
     assert "笔记归档" in actions
     assert body["trace"][0]["step"] == 1
+    assert body["archive"]["title"].startswith("复习资料：")
+    assert body["archive"]["content"]
+    archive_step = next(t for t in body["trace"] if t["action"] == "笔记归档")
+    assert "等待业务层保存" in archive_step["observation"]
+    assert "已归档" not in archive_step["observation"]
 
 
 def test_chat_works_without_courseware_id():

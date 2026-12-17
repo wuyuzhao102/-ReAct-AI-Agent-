@@ -55,6 +55,15 @@ class ChatRequest(BaseModel):
     )
 
 
+class ArchiveDraft(BaseModel):
+    """待 Java 业务层落库的归档草稿；智能体只提交草稿，不持有真实笔记编号。"""
+
+    model_config = ConfigDict(title="归档草稿")
+
+    title: str = Field(default="未命名笔记", description="笔记标题")
+    content: str = Field(default="", description="要归档的 Markdown 正文")
+
+
 class ChatResponse(BaseModel):
     """智能体的回复。answer 为 Markdown 文本，前端负责渲染富文本与公式。"""
 
@@ -63,6 +72,10 @@ class ChatResponse(BaseModel):
     answer: str = Field(description="Markdown 格式的回答")
     trace: list[TraceStep] = Field(default_factory=list, description="ReAct 思考轨迹")
     finished: bool = Field(default=True, description="本轮任务是否已完成")
+    archive: ArchiveDraft | None = Field(
+        default=None,
+        description="待 Java 业务层保存的归档草稿；真实编号或失败原因由业务层回填到 trace",
+    )
 
 
 class ParseRequest(BaseModel):
