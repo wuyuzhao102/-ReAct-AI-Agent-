@@ -36,6 +36,8 @@ springdoc:
 
 app:
   version: 0.1.0
+  upload:
+    root: ${UPLOAD_ROOT:uploads}
   jwt:
     secret: ${JWT_SECRET:}
     expire-hours: ${JWT_EXPIRE_HOURS:24}

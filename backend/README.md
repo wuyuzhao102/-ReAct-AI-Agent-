@@ -1,6 +1,6 @@
 # ☕ backend · 业务服务模块（Spring Boot）
 
-> **负责人**：黄博成 ｜ **工作分支**：`feature/backend` ｜ **状态**：🚧 基础骨架与用户模块已完成
+> **负责人**：黄博成 ｜ **工作分支**：`feature/backend` ｜ **状态**：🚧 基础骨架、用户模块与课件管理已完成
 
 ## 技术栈
 
@@ -20,9 +20,10 @@
 - 当前用户上下文、资源归属校验、分页参数规整。
 - MyBatis-Plus 分页与全表更新/删除拦截、CORS、OpenAPI 基础配置。
 - 用户模块：注册、登录、修改密码、获取当前用户。
-- 8 张业务表建表脚本与 35 个单元测试。
+- 课件管理模块：上传校验与落盘（`uploads/{userId}/UUID.ext`）、按用户隔离的分页列表（课程名/解析状态/文件名筛选）、详情、逻辑删除、原件下载。
+- 8 张业务表建表脚本与 62 个单元测试。
 
-课件上传、对话转发与学习档案尚未实现，后续按小功能逐个补齐。
+课件解析触发（智能体 `/agent/parse` 回写解析状态）、对话转发与学习档案尚未实现，后续按小功能逐个补齐。
 
 ## 目录结构
 
@@ -38,7 +39,7 @@ backend/
     │   ├── common/             # 响应、异常、上下文、安全工具、健康检查
     │   ├── config/             # Security、JWT、MyBatis-Plus、OpenAPI
     │   ├── user/               # 用户模块：注册、登录、改密、当前用户
-    │   ├── courseware/         # 课件模块（待实现）
+    │   ├── courseware/         # 课件模块：上传校验、列表、详情、删除、下载
     │   ├── chat/               # 对话网关（待实现）
     │   └── archive/            # 学习档案（待实现）
     ├── main/resources/
@@ -71,6 +72,11 @@ mvn spring-boot:run
 | POST | `/api/auth/login` | 公开 | 登录：返回 `token`、`displayName`、`userId`、`username` |
 | POST | `/api/auth/password` | JWT | 修改密码：`oldPassword`、`newPassword` |
 | GET | `/api/auth/me` | JWT | 当前用户：`id`、`username`、`displayName` |
+| POST | `/api/courseware/upload` | JWT | multipart 上传课件：`file`、`courseName`（可选），返回课件元数据（初始 `parseStatus=0`） |
+| GET | `/api/courseware/list` | JWT | 分页列表：`page`、`size`、`courseName`、`parseStatus`、`keyword`，按上传时间倒序 |
+| GET | `/api/courseware/{id}` | JWT | 课件详情（校验归属） |
+| DELETE | `/api/courseware/{id}` | JWT | 逻辑删除本人课件 |
+| GET | `/api/courseware/{id}/download` | JWT | 以附件形式下载本人课件原件 |
 | GET | `/api/health` | 公开 | 服务状态、服务标识与版本 |
 | GET | `/swagger-ui.html` | 公开 | Swagger UI |
 | GET | `/v3/api-docs` | 公开 | OpenAPI JSON |
@@ -85,7 +91,9 @@ mvn spring-boot:run
 curl.exe http://localhost:8080/api/health
 ```
 
-当前 35 个单元测试全部通过；用户模块另外在临时 MySQL 实例上完成注册、重复注册、登录、错误密码、修改密码、令牌校验与当前用户等 25 项联调检查。
+当前 62 个单元测试全部通过；用户模块另外在临时 MySQL 实例上完成注册、重复注册、登录、错误密码、修改密码、令牌校验与当前用户等 25 项联调检查。
+
+课件上传默认保存在项目运行目录下的 `uploads/{userId}/`，可通过环境变量 `UPLOAD_ROOT` 或 `app.upload.root` 调整；该目录已被 `.gitignore` 忽略。
 
 ## 数据库
 
@@ -93,7 +101,9 @@ curl.exe http://localhost:8080/api/health
 
 ## 下一步
 
-按「上传课件 → 课件列表 → 课件详情 → 删除课件」顺序实现课件管理模块，每完成一个小功能即补测试并运行验证。
+1. 接入智能体解析服务：上传后异步调用 `/agent/parse`，由解析服务回写 `parse_status`、`parse_message`、`char_count`。
+2. 实现对话网关（`/api/chat` 转发 `/agent/chat`，会话与消息落库）。
+3. 实现学习档案模块（笔记、历史对话、错题）。
 
 ## 开发前必读
 
