@@ -1,15 +1,18 @@
 """ReAct 循环本体：Thought → Action → Observation，直到给出最终答案。
 
-四条安全阀（对应项目文档「难点 2：Agent 无限循环」）：
+安全阀（对应项目文档「难点 2：Agent 无限循环」与需求 FR-AGENT-08~11）：
 1. 最大轮次上限 max_steps，超出强制收敛；
 2. 相同「工具 + 参数」重复调用即打断；
 3. 工具异常转为 Observation，不让整个请求 500；
-4. 单步超时由上层（Java/网关）控制，这里只保证一定会返回。
+4. 单次对话总超时 timeout_seconds（默认由配置传入，可关闭），超时即中止并返回已完成部分；
+5. 任何分支都返回 ChatResponse，用 finished 标记是否完成。
 """
 
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Callable
 
 from app.react.reasoner import Reasoner
 from app.react.types import StepDecision
@@ -19,16 +22,37 @@ from app.tools.box import ToolBox
 
 
 class ReActAgent:
-    def __init__(self, toolbox: ToolBox, reasoner: Reasoner, max_steps: int = 8) -> None:
+    def __init__(
+        self,
+        toolbox: ToolBox,
+        reasoner: Reasoner,
+        max_steps: int = 8,
+        timeout_seconds: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.toolbox = toolbox
         self.reasoner = reasoner
         self.max_steps = max(1, int(max_steps))
+        self.timeout_seconds = timeout_seconds
+        # 时钟可注入，测试里不用真的 sleep
+        self._clock = clock
 
     def run(self, question: str) -> ChatResponse:
         trace: list[TraceStep] = []
         seen: set[str] = set()
+        deadline = (
+            self._clock() + float(self.timeout_seconds)
+            if self.timeout_seconds and self.timeout_seconds > 0
+            else None
+        )
 
         for step in range(1, self.max_steps + 1):
+            # 安全阀 4：单次对话总超时
+            if deadline is not None and self._clock() >= deadline:
+                return self._abort(
+                    f"已达到单次对话超时上限（{self.timeout_seconds:g} 秒），已中止。",
+                    trace,
+                )
             decision = self.reasoner.decide(
                 step=step, question=question, trace=trace, toolbox=self.toolbox
             )

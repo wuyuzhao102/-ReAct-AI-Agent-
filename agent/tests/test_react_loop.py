@@ -135,3 +135,50 @@ def test_courseware_id_is_auto_injected():
 def test_trace_steps_are_numbered_from_one():
     result = _agent(RuleBasedReasoner()).run("高数极限怎么复习")
     assert [t.step for t in result.trace] == list(range(1, len(result.trace) + 1))
+
+
+# ---------------- 安全阀 4：单次对话总超时 ----------------
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_aborts_when_timeout_reached():
+    """每一步决策消耗 0.6s，时限 1s：第三轮开始前发现超时，带着已有轨迹中止。"""
+    clock = _FakeClock()
+
+    class SlowReasoner:
+        def __init__(self) -> None:
+            self.turn = 0
+
+        def decide(self, **_: object) -> StepDecision:
+            clock.now += 0.6
+            self.turn += 1
+            # 每一轮参数都不同，避免先触发「重复调用」安全阀
+            return StepDecision(
+                thought=f"第 {self.turn} 轮",
+                action="课件检索",
+                action_input={"keyword": f"极限{self.turn}"},
+            )
+
+    agent = ReActAgent(
+        toolbox=ToolBox(user_id=1, session_id="sess-1"),
+        reasoner=SlowReasoner(),
+        max_steps=8,
+        timeout_seconds=1,
+        clock=clock,
+    )
+    result = agent.run("极限")
+
+    assert result.finished is False
+    assert "超时" in result.answer
+    assert len(result.trace) == 2
+
+
+def test_timeout_disabled_by_default():
+    result = _agent(RuleBasedReasoner()).run("高数极限怎么复习")
+    assert result.finished is True
+    assert len(result.trace) == 4

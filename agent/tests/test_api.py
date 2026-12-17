@@ -81,6 +81,18 @@ def test_chat_rejects_empty_question():
     assert resp.status_code == 422
 
 
+def test_build_reasoner_switches_by_llm_config(monkeypatch):
+    """没配 Key 用规则引擎；配了 Key 用大模型决策器（循环与工具不变）。"""
+    import app.main as main
+
+    assert isinstance(main._build_reasoner(), main.RuleBasedReasoner)
+
+    monkeypatch.setattr(main.settings, "llm_api_key", "sk-unit-test-key")
+    reasoner = main._build_reasoner()
+    assert isinstance(reasoner, main.LLMReasoner)
+    assert isinstance(reasoner.fallback, main.RuleBasedReasoner)
+
+
 def test_openapi_is_chinese():
     """接口文档页面的标签、接口名、模型名都应是中文。"""
     schema = app.openapi()

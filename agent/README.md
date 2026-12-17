@@ -1,6 +1,6 @@
 # 🐍 agent · Python 智能体模块（ReAct Agent）
 
-> **负责人**：成员 3 ｜ **工作分支**：`feature/agent` ｜ **状态**：⏳ 待开发
+> **负责人**：成员 3 ｜ **工作分支**：`feature/agent` ｜ **状态**：🚧 开发中（规则引擎 + 大模型决策器已就绪）
 > 🔥 **这是本项目的核心亮点模块**，也是答辩时最容易被追问的部分。
 
 ## 技术栈
@@ -69,13 +69,15 @@ agent/
 │   │   ├── plan.py               # ✅ 工具③备考计划
 │   │   └── archive.py            # ✅ 工具④笔记归档
 │   └── react/
-│       ├── agent.py              # ✅ ReAct 循环 + 四条安全阀
-│       ├── reasoner.py           # ✅ 规则兜底（LLM 版 ⏳ 待接入）
+│       ├── agent.py              # ✅ ReAct 循环 + 安全阀（含总超时）
+│       ├── reasoner.py           # ✅ 规则决策器（无 Key / 降级时使用）
+│       ├── llm_reasoner.py       # ✅ 大模型决策器（OpenAI 兼容接口 + 自动降级）
 │       └── types.py              # ✅ 决策数据结构
 └── tests/
     ├── test_api.py               # ✅ 接口契约
     ├── test_tools.py             # ✅ 四个工具
     ├── test_react_loop.py        # ✅ 循环与安全阀
+    ├── test_llm_reasoner.py      # ✅ 大模型决策器（离线 Mock）
     └── test_cleaner.py           # ✅ 文本清洗
 ```
 
@@ -84,21 +86,31 @@ agent/
 ```
 用户提问
   ↓
-ReActAgent 循环（最多 max_react_steps 轮）
+ReActAgent 循环（最多 max_react_steps 轮，单次对话总超时 agent_timeout_seconds）
   ├─ Reasoner.decide()  →  Thought + Action / 最终答案
   ├─ ToolBox 执行工具    →  Observation
-  └─ 四条安全阀：轮次上限 / 重复调用打断 / 工具异常转观察 / 必定返回
+  └─ 安全阀：轮次上限 / 重复调用打断 / 工具异常转观察 / 总超时 / 必定返回
   ↓
 ChatResponse { answer(Markdown), trace[思考轨迹], finished }
 ```
 
 `trace` 是答辩亮点：前端可以把每一步 Thought / Action / Observation 展开给学生看。
 
-**当前由 `RuleBasedReasoner` 驱动**（不依赖大模型），走到的是：
-检索 → 出题 →（有考试日期则）排计划 → 归档 → 总结。
+**两个决策器，同一套循环与工具**：
 
-**下一步**：新增 `LLMReasoner`（把 `registry.describe()` 塞进 prompt，让大模型输出 Thought/Action JSON），
-在 `main.py` 里按 `settings.llm_configured` 选择用哪个 Reasoner —— 循环与工具层一行都不用改。
+| 决策器 | 什么时候用 | 说明 |
+| :--- | :--- | :--- |
+| `RuleBasedReasoner` | 没配 `LLM_API_KEY`；或大模型调用失败时 | 不依赖网络，固定走 检索 → 出题 →（有日期则）排计划 → 归档 → 总结 |
+| `LLMReasoner` | 配了 `LLM_API_KEY`（DeepSeek / 通义千问等 OpenAI 兼容接口） | 把工具清单与 Schema 塞进 prompt，让模型输出 `{thought, action, action_input}` 或 `{thought, final_answer}` |
+
+`LLMReasoner` 的容错（对应需求「大模型不可用或超时 → 降级为规则引擎」）：
+
+- 首轮强制调用「课件检索」（FR-AGENT-02），模型想直接回答也会被拉回检索；
+- 模型给出不存在的工具 / 错误参数 → 照常返回给循环，由循环转成 Observation，模型下一轮自行纠正；
+- 网络错误 / 非 2xx / 超时 / JSON 解析失败 → 本次请求内**永久降级**为规则引擎，并在 trace 的思考里标注原因；
+- 超时：单次模型调用 `LLM_TIMEOUT_SECONDS`（默认 30s），整次对话 `AGENT_TIMEOUT_SECONDS`（默认 120s，到点带已有轨迹中止）。
+
+相关设计思路记录见 [docs/learnharness-notes.md](docs/learnharness-notes.md)（借鉴 LearnHarness，「过程可见 + 错误可纠正」）。
 
 
 ## 本地运行（VS Code）
