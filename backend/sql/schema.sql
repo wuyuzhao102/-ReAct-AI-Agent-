@@ -60,11 +60,13 @@ CREATE TABLE IF NOT EXISTS t_courseware_text (
 
 CREATE TABLE IF NOT EXISTS t_conversation (
     id            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '会话主键',
+    session_id    VARCHAR(64)  NOT NULL COMMENT '前端会话编号',
     user_id       BIGINT       NOT NULL COMMENT '所属用户ID',
     courseware_id BIGINT       DEFAULT NULL COMMENT '本次对话依据的课件ID',
     title         VARCHAR(128) DEFAULT NULL COMMENT '会话标题（取首问摘要）',
     created_at    DATETIME     NOT NULL COMMENT '创建时间',
     PRIMARY KEY (id),
+    UNIQUE KEY uk_session_id (session_id),
     KEY idx_user_created (user_id, created_at),
     CONSTRAINT fk_conv_user FOREIGN KEY (user_id) REFERENCES t_user (id),
     CONSTRAINT fk_conv_courseware FOREIGN KEY (courseware_id) REFERENCES t_courseware (id)

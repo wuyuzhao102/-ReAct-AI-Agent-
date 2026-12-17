@@ -36,6 +36,11 @@ springdoc:
 
 app:
   version: 0.1.0
+  upload:
+    root: ${UPLOAD_ROOT:uploads}
+  agent:
+    base-url: ${AGENT_BASE_URL:http://localhost:8000}
+    timeout-seconds: ${AGENT_TIMEOUT_SECONDS:120}
   jwt:
     secret: ${JWT_SECRET:}
     expire-hours: ${JWT_EXPIRE_HOURS:24}
