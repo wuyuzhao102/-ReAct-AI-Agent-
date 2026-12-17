@@ -32,7 +32,7 @@ class ScriptedReasoner:
 @pytest.fixture(autouse=True)
 def _seed():
     store.clear()
-    store.add_courseware(1, "高等数学 · 极限", DEMO_COURSEWARE)
+    store.add_courseware(1, "高等数学 · 极限", DEMO_COURSEWARE, user_id=1)
     yield
     store.clear()
 

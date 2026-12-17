@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from app.parsers.sections import TextParagraph
+
 _CJK_RUN = re.compile(r"[\u4e00-\u9fff]{2,}")
 _ASCII_WORD = re.compile(r"[A-Za-z][A-Za-z0-9_\-]{1,}")
 
@@ -21,6 +23,10 @@ class CoursewareDoc:
     id: int
     title: str
     text: str
+    # 课件归属用户；检索时按此隔离，只让本人查到自己上传的课件
+    user_id: int | None = None
+    # 解析时切好的段落（带小节），检索优先用它；为空则退回按空行切分 text
+    paragraphs: list[TextParagraph] = field(default_factory=list)
 
 
 @dataclass
@@ -37,6 +43,7 @@ class SearchHit:
     courseware_title: str
     paragraph: str
     score: int
+    section: str | None = None
 
 
 def query_terms(query: str) -> set[str]:
@@ -61,14 +68,43 @@ class InMemoryStore:
     _next_note_id: int = 1
 
     # ---------------- 课件 ----------------
-    def add_courseware(self, doc_id: int, title: str, text: str) -> None:
-        self._docs[doc_id] = CoursewareDoc(id=doc_id, title=title, text=text)
+    def add_courseware(
+        self,
+        doc_id: int,
+        title: str,
+        text: str,
+        user_id: int | None = None,
+        paragraphs: list[TextParagraph] | None = None,
+    ) -> None:
+        self._docs[doc_id] = CoursewareDoc(
+            id=doc_id,
+            title=title,
+            text=text,
+            user_id=user_id,
+            paragraphs=list(paragraphs) if paragraphs else [],
+        )
 
-    def list_courseware(self) -> list[CoursewareDoc]:
-        return list(self._docs.values())
+    def remove_courseware(self, doc_id: int, user_id: int | None = None) -> bool:
+        doc = self._docs.get(doc_id)
+        if doc is None:
+            return False
+        if user_id is not None and doc.user_id != user_id:
+            return False
+        self._docs.pop(doc_id, None)
+        return True
+
+    def list_courseware(self, user_id: int | None = None) -> list[CoursewareDoc]:
+        docs = list(self._docs.values())
+        if user_id is None:
+            return docs
+        return [doc for doc in docs if doc.user_id == user_id]
 
     def search(
-        self, query: str, courseware_id: int | None = None, top_k: int = 3
+        self,
+        query: str,
+        courseware_id: int | None = None,
+        top_k: int = 3,
+        user_id: int | None = None,
     ) -> list[SearchHit]:
         terms = query_terms(query)
         if not terms:
@@ -80,10 +116,13 @@ class InMemoryStore:
         else:
             docs = list(self._docs.values())
 
+        if user_id is not None:
+            docs = [doc for doc in docs if doc.user_id == user_id]
+
         hits: list[SearchHit] = []
         for doc in docs:
-            for para in doc.text.split("\n\n"):
-                para = para.strip()
+            for block in self._paragraphs_of(doc):
+                para = block.content.strip()
                 if not para:
                     continue
                 score = sum(para.count(t) for t in terms)
@@ -94,11 +133,23 @@ class InMemoryStore:
                             courseware_title=doc.title,
                             paragraph=para,
                             score=score,
+                            section=block.section,
                         )
                     )
 
         hits.sort(key=lambda h: h.score, reverse=True)
         return hits[: max(1, top_k)]
+
+    @staticmethod
+    def _paragraphs_of(doc: CoursewareDoc) -> list[TextParagraph]:
+        if doc.paragraphs:
+            return doc.paragraphs
+        # 兼容早期直接写 text 的调用方（测试 / 演示数据）
+        return [
+            TextParagraph(seq=index, section=None, content=para.strip())
+            for index, para in enumerate(doc.text.split("\n\n"), start=1)
+            if para.strip()
+        ]
 
     # ---------------- 笔记 ----------------
     def add_note(self, user_id: int, title: str, content: str) -> Note:
@@ -144,4 +195,6 @@ def boot_demo_data() -> None:
     """开发期灌入一份样例课件，方便前后端联调；接入真实上传后删掉此函数。"""
     if store.list_courseware():
         return
-    store.add_courseware(1, "高等数学（上）· 第一章 极限", DEMO_COURSEWARE)
+    store.add_courseware(
+        1, "高等数学（上）· 第一章 极限", DEMO_COURSEWARE, user_id=1
+    )

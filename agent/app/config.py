@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     # 单次对话的总超时（秒），到点带着已有轨迹中止
     agent_timeout_seconds: int = 120
 
+    # ---------- 课件文件 ----------
+    # 课件原文件存放根目录；与 Java 服务的 app.upload.root 指向同一目录
+    upload_root: str = "uploads"
+
     @property
     def llm_configured(self) -> bool:
         """是否已配置真实可用的 API Key（用于健康检查，不暴露密钥本身）。"""

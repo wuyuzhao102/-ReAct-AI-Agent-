@@ -50,3 +50,61 @@ class ChatResponse(BaseModel):
     answer: str = Field(description="Markdown 格式的回答")
     trace: list[TraceStep] = Field(default_factory=list, description="ReAct 思考轨迹")
     finished: bool = Field(default=True, description="本轮任务是否已完成")
+
+
+class ParseRequest(BaseModel):
+    """Java 业务层发起的课件解析请求。"""
+
+    model_config = ConfigDict(populate_by_name=True, title="解析请求")
+
+    courseware_id: int = Field(alias="coursewareId", gt=0, description="课件编号，对应 t_courseware.id")
+    user_id: int = Field(alias="userId", gt=0, description="课件所属用户编号，用于检索隔离")
+    file_path: str = Field(
+        alias="filePath",
+        min_length=1,
+        description="课件文件路径；相对路径以 UPLOAD_ROOT 为基准",
+    )
+    file_name: str = Field(
+        default="", alias="fileName", description="原始文件名，用于展示与识别格式"
+    )
+
+
+class ParseParagraph(BaseModel):
+    """解析出的一个段落，对应 t_courseware_text 的一行。"""
+
+    model_config = ConfigDict(title="课件段落")
+
+    seq: int = Field(ge=1, description="段落序号，从 1 开始")
+    section: str | None = Field(default=None, description="所属小节标题，可为空")
+    content: str = Field(description="清洗后的段落正文")
+
+
+class ParseResponse(BaseModel):
+    """课件解析结果；parseStatus：1 已完成 / 2 解析失败。"""
+
+    model_config = ConfigDict(populate_by_name=True, title="解析响应")
+
+    courseware_id: int = Field(alias="coursewareId", description="课件编号")
+    parse_status: int = Field(alias="parseStatus", description="解析状态：1 已完成 / 2 解析失败")
+    parse_message: str | None = Field(
+        default=None, alias="parseMessage", description="失败原因（成功时为空）"
+    )
+    char_count: int = Field(default=0, alias="charCount", description="清洗后的正文字数")
+    indexed: bool = Field(default=False, description="是否已写入检索索引")
+    finished: bool = Field(default=True, description="本次解析是否结束")
+    sections: list[str] = Field(
+        default_factory=list, description="课件小节标题，按出现顺序去重"
+    )
+    paragraphs: list[ParseParagraph] = Field(
+        default_factory=list, description="按小节切分的段落，便于业务层写入课件文本表与知识点"
+    )
+
+
+class RemoveCoursewareResponse(BaseModel):
+    """移除课件索引的结果。"""
+
+    model_config = ConfigDict(populate_by_name=True, title="移除响应")
+
+    courseware_id: int = Field(alias="coursewareId", description="课件编号")
+    removed: bool = Field(description="是否从索引中移除了该课件（不存在或不属于本人时为空操作）")
+    finished: bool = Field(default=True, description="本次操作是否结束")
