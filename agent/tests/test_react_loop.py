@@ -89,6 +89,41 @@ def test_aborts_on_repeated_identical_action():
     assert len(result.trace) == 2
 
 
+def test_repeated_call_is_blocked_before_tool_execution():
+    """FR-AGENT-09：重复的调用必须在执行前拦下，不能重复产生副作用（如重复归档）。"""
+    archive = StepDecision(
+        thought="归档笔记",
+        action="笔记归档",
+        action_input={"title": "极限笔记", "content": "极限的定义与两个重要极限"},
+    )
+    result = _agent(ScriptedReasoner([archive, archive])).run("整理笔记")
+
+    assert result.finished is False
+    assert "重复调用" in result.answer
+    # 第二次调用没有真正执行工具，笔记只写入了一条
+    assert len(store.list_notes(1)) == 1
+    assert "已拦截" in result.trace[1].observation
+
+
+# ---------------- 安全阀 2b：连续失败跳过 ----------------
+def test_skips_tool_after_two_consecutive_failures():
+    reasoner = ScriptedReasoner(
+        [
+            StepDecision(thought="试一次", action="no_such_tool", action_input={"try": 1}),
+            StepDecision(thought="再试一次", action="no_such_tool", action_input={"try": 2}),
+            StepDecision(thought="第三次", action="no_such_tool", action_input={"try": 3}),
+            StepDecision(thought="放弃", final_answer="工具不可用，已给出回答"),
+        ]
+    )
+    result = _agent(reasoner).run("测试")
+
+    assert result.finished is True
+    assert "工具调用失败" in result.trace[0].observation
+    assert "工具调用失败" in result.trace[1].observation
+    assert "已跳过" in result.trace[2].observation
+    assert "连续失败" in result.trace[2].observation
+
+
 # ---------------- 安全阀 3：工具异常 ----------------
 def test_unknown_tool_becomes_observation():
     reasoner = ScriptedReasoner(
@@ -182,3 +217,52 @@ def test_timeout_disabled_by_default():
     result = _agent(RuleBasedReasoner()).run("高数极限怎么复习")
     assert result.finished is True
     assert len(result.trace) == 4
+
+
+def test_slow_decision_times_out_without_executing_tool():
+    """决策本身消耗掉全部时限时，不再执行工具，立即带已有轨迹中止。"""
+    clock = _FakeClock()
+
+    class SlowReasoner:
+        def decide(self, **_: object) -> StepDecision:
+            clock.now += 2.0
+            return StepDecision(
+                thought="归档",
+                action="笔记归档",
+                action_input={"title": "标题", "content": "内容"},
+            )
+
+    agent = ReActAgent(
+        toolbox=ToolBox(user_id=1, session_id="sess-1"),
+        reasoner=SlowReasoner(),
+        max_steps=8,
+        timeout_seconds=1,
+        clock=clock,
+    )
+    result = agent.run("整理")
+
+    assert result.finished is False
+    assert "超时" in result.answer
+    assert len(result.trace) == 1
+    assert store.list_notes(1) == []
+
+
+def test_passes_remaining_time_to_reasoner():
+    clock = _FakeClock()
+    seen: list[float | None] = []
+
+    class SpyReasoner:
+        def decide(self, **kwargs: object) -> StepDecision:
+            seen.append(kwargs.get("remaining_seconds"))
+            return StepDecision(thought="直接回答", final_answer="好的")
+
+    agent = ReActAgent(
+        toolbox=ToolBox(user_id=1, session_id="sess-1"),
+        reasoner=SpyReasoner(),
+        max_steps=2,
+        timeout_seconds=5,
+        clock=clock,
+    )
+    agent.run("问题")
+
+    assert seen == [5.0]

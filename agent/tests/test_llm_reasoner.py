@@ -260,3 +260,45 @@ def test_missing_api_key_degrades_without_request():
     assert reasoner.degraded is True
     assert fake.requests == []
     assert decision.action == "课件检索"
+
+
+def test_decide_degrades_when_time_budget_exhausted():
+    fake = FakeLLM("{}")
+    reasoner = _llm(fake)
+    decision = reasoner.decide(
+        step=1, question="极限", trace=[], toolbox=_box(), remaining_seconds=0
+    )
+
+    assert reasoner.degraded is True
+    assert fake.requests == []
+    assert "剩余时间" in reasoner.last_error
+    assert decision.action == "课件检索"
+
+
+def test_remaining_time_caps_llm_request_timeout(monkeypatch):
+    captured = {}
+    real_client = httpx.Client
+
+    class RecordingClient:
+        def __init__(self, timeout=None, transport=None):
+            captured["timeout"] = timeout
+            self._inner = real_client(timeout=timeout, transport=transport)
+
+        def __enter__(self):
+            self._inner.__enter__()
+            return self._inner
+
+        def __exit__(self, *args):
+            return self._inner.__exit__(*args)
+
+    monkeypatch.setattr("app.react.llm_reasoner.httpx.Client", RecordingClient)
+    fake = FakeLLM(
+        json.dumps({"thought": "答", "final_answer": "好了"}, ensure_ascii=False)
+    )
+    reasoner = _llm(fake)
+
+    reasoner.decide(
+        step=1, question="极限", trace=[], toolbox=_box(), remaining_seconds=2
+    )
+
+    assert captured["timeout"] == 2

@@ -192,6 +192,7 @@ class LLMReasoner:
         question: str,
         trace: list[TraceStep],
         toolbox: ToolBox,
+        remaining_seconds: float | None = None,
     ) -> StepDecision:
         if self.degraded:
             return self._fallback(step, question, trace, toolbox, self.last_error)
@@ -201,11 +202,21 @@ class LLMReasoner:
             self.degraded = True
             return self._fallback(step, question, trace, toolbox, self.last_error)
 
+        # 总超时剩余时间不足时不再发起大模型请求，避免本次调用把总时限拖穿
+        if remaining_seconds is not None and remaining_seconds <= 0:
+            self.last_error = "对话剩余时间不足，未调用大模型"
+            self.degraded = True
+            return self._fallback(step, question, trace, toolbox, self.last_error)
+
+        request_timeout = self.timeout
+        if remaining_seconds is not None:
+            request_timeout = min(self.timeout, max(0.1, float(remaining_seconds)))
+
         try:
             messages = self.build_messages(
                 step=step, question=question, trace=trace, toolbox=toolbox
             )
-            content = self._call_model(messages)
+            content = self._call_model(messages, timeout=request_timeout)
             decision = to_decision(extract_json_object(content))
         except Exception as exc:  # noqa: BLE001 模型侧任何异常都必须降级，保证必定返回
             self.last_error = self._safe_reason(exc)
@@ -247,7 +258,9 @@ class LLMReasoner:
             return base
         return f"{base}/chat/completions"
 
-    def _call_model(self, messages: list[dict[str, str]]) -> str:
+    def _call_model(
+        self, messages: list[dict[str, str]], timeout: float | None = None
+    ) -> str:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -259,7 +272,7 @@ class LLMReasoner:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        with httpx.Client(timeout=self.timeout, transport=self._transport) as client:
+        with httpx.Client(timeout=timeout or self.timeout, transport=self._transport) as client:
             response = client.post(self.endpoint, json=payload, headers=headers)
             response.raise_for_status()
             data = response.json()

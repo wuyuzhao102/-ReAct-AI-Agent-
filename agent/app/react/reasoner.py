@@ -29,6 +29,7 @@ class Reasoner(Protocol):
         question: str,
         trace: list[TraceStep],
         toolbox: ToolBox,
+        remaining_seconds: float | None = None,
     ) -> StepDecision: ...
 
 
@@ -53,7 +54,9 @@ class RuleBasedReasoner:
         question: str,
         trace: list[TraceStep],
         toolbox: ToolBox,
+        remaining_seconds: float | None = None,
     ) -> StepDecision:
+        # 规则引擎不访问网络，remaining_seconds 仅用于满足 Reasoner 协议
         done = {t.action for t in trace if t.action}
         observation = _last_observation(trace)
 
