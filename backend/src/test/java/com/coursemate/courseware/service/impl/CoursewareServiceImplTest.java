@@ -10,6 +10,8 @@ import com.coursemate.courseware.mapper.CoursewareMapper;
 import com.coursemate.courseware.service.FileStorageService;
 import com.coursemate.courseware.vo.CoursewareDownload;
 import com.coursemate.courseware.vo.CoursewareVO;
+import com.coursemate.integration.agent.AgentClient;
+import com.coursemate.integration.agent.AgentRemoveCoursewareResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,11 +53,15 @@ class CoursewareServiceImplTest {
     @Mock
     private ApplicationEventPublisher eventPublisher;
 
+    @Mock
+    private AgentClient agentClient;
+
     private CoursewareServiceImpl coursewareService;
 
     @BeforeEach
     void setUp() {
-        coursewareService = new CoursewareServiceImpl(coursewareMapper, fileStorageService, eventPublisher);
+        coursewareService = new CoursewareServiceImpl(
+                coursewareMapper, fileStorageService, eventPublisher, agentClient);
     }
 
     @Test
@@ -207,11 +213,41 @@ class CoursewareServiceImplTest {
     void deleteUsesLogicDeleteForOwnedCourseware() {
         when(coursewareMapper.selectById(5L)).thenReturn(existing(5L, 11L));
         when(coursewareMapper.deleteById(5L)).thenReturn(1);
+        when(agentClient.removeCourseware(5L, 11L))
+                .thenReturn(new AgentRemoveCoursewareResponse(5L, true, true));
 
         coursewareService.delete(5L, 11L);
 
         verify(coursewareMapper).deleteById(5L);
+        verify(agentClient).removeCourseware(5L, 11L);
         verify(fileStorageService, never()).delete(any());
+    }
+
+    @Test
+    void deleteFailsWhenAgentIndexCannotBeRemoved() {
+        when(coursewareMapper.selectById(5L)).thenReturn(existing(5L, 11L));
+        when(coursewareMapper.deleteById(5L)).thenReturn(1);
+        when(agentClient.removeCourseware(5L, 11L))
+                .thenThrow(new BizException(ErrorCode.AGENT_UNAVAILABLE));
+
+        BizException exception = assertThrows(BizException.class,
+                () -> coursewareService.delete(5L, 11L));
+
+        assertEquals(ErrorCode.AGENT_UNAVAILABLE, exception.getErrorCode());
+        verify(agentClient).removeCourseware(5L, 11L);
+    }
+
+    @Test
+    void deleteStillSucceedsWhenCoursewareIsNotIndexed() {
+        when(coursewareMapper.selectById(5L)).thenReturn(existing(5L, 11L));
+        when(coursewareMapper.deleteById(5L)).thenReturn(1);
+        when(agentClient.removeCourseware(5L, 11L))
+                .thenReturn(new AgentRemoveCoursewareResponse(5L, false, true));
+
+        coursewareService.delete(5L, 11L);
+
+        verify(coursewareMapper).deleteById(5L);
+        verify(agentClient).removeCourseware(5L, 11L);
     }
 
     @Test
@@ -223,6 +259,7 @@ class CoursewareServiceImplTest {
 
         assertEquals(ErrorCode.FORBIDDEN, exception.getErrorCode());
         verify(coursewareMapper, never()).deleteById(any(Long.class));
+        verifyNoInteractions(agentClient);
     }
 
     @Test

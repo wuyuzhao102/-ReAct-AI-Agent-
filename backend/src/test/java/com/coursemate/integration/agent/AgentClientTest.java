@@ -86,6 +86,35 @@ class AgentClientTest {
     }
 
     @Test
+    void removeCoursewareSendsDeleteWithUserQueryParam() {
+        server.expect(requestTo("http://agent.test/agent/courseware/10?userId=1"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andRespond(withSuccess("""
+                        {"coursewareId": 10, "removed": true, "finished": true}
+                        """, MediaType.APPLICATION_JSON));
+
+        AgentRemoveCoursewareResponse response = agentClient.removeCourseware(10L, 1L);
+
+        assertEquals(10L, response.coursewareId());
+        assertTrue(response.removed());
+        assertTrue(response.finished());
+        server.verify();
+    }
+
+    @Test
+    void removeCoursewareNonSuccessStatusBecomesAgentUnavailable() {
+        server.expect(requestTo("http://agent.test/agent/courseware/10?userId=1"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        BizException exception = assertThrows(BizException.class,
+                () -> agentClient.removeCourseware(10L, 1L));
+
+        assertEquals(ErrorCode.AGENT_UNAVAILABLE, exception.getErrorCode());
+        server.verify();
+    }
+
+    @Test
     void nonSuccessStatusBecomesAgentUnavailable() {
         server.expect(requestTo("http://agent.test/agent/parse"))
                 .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));

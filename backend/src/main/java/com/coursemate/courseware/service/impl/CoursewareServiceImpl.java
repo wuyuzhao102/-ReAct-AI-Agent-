@@ -18,6 +18,10 @@ import com.coursemate.courseware.service.CoursewareService;
 import com.coursemate.courseware.service.FileStorageService;
 import com.coursemate.courseware.vo.CoursewareDownload;
 import com.coursemate.courseware.vo.CoursewareVO;
+import com.coursemate.integration.agent.AgentClient;
+import com.coursemate.integration.agent.AgentRemoveCoursewareResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
@@ -36,6 +40,8 @@ import java.util.List;
 @Service
 public class CoursewareServiceImpl implements CoursewareService {
 
+    private static final Logger log = LoggerFactory.getLogger(CoursewareServiceImpl.class);
+
     private static final long MAX_FILE_SIZE_BYTES = CommonConstants.MAX_FILE_SIZE_MB * 1024L * 1024L;
     private static final int MAX_FILE_NAME_LENGTH = 255;
     private static final int MAX_COURSE_NAME_LENGTH = 64;
@@ -46,13 +52,16 @@ public class CoursewareServiceImpl implements CoursewareService {
     private final CoursewareMapper coursewareMapper;
     private final FileStorageService fileStorageService;
     private final ApplicationEventPublisher eventPublisher;
+    private final AgentClient agentClient;
 
     public CoursewareServiceImpl(CoursewareMapper coursewareMapper,
                                  FileStorageService fileStorageService,
-                                 ApplicationEventPublisher eventPublisher) {
+                                 ApplicationEventPublisher eventPublisher,
+                                 AgentClient agentClient) {
         this.coursewareMapper = coursewareMapper;
         this.fileStorageService = fileStorageService;
         this.eventPublisher = eventPublisher;
+        this.agentClient = agentClient;
     }
 
     @Override
@@ -124,6 +133,12 @@ public class CoursewareServiceImpl implements CoursewareService {
         int deleted = coursewareMapper.deleteById(courseware.getId());
         if (deleted != 1) {
             throw new BizException(ErrorCode.NOT_FOUND);
+        }
+        // 先逻辑删除再通知智能体移除索引；调用失败时抛异常回滚数据库删除，
+        // 避免出现“课件已删但对话仍能检索到”的不一致。
+        AgentRemoveCoursewareResponse response = agentClient.removeCourseware(courseware.getId(), userId);
+        if (Boolean.FALSE.equals(response.removed())) {
+            log.info("课件 {} 不在智能体索引中，无需移除", courseware.getId());
         }
     }
 
