@@ -21,6 +21,8 @@ import com.coursemate.common.exception.BizException;
 import com.coursemate.common.exception.ErrorCode;
 import com.coursemate.courseware.entity.Courseware;
 import com.coursemate.courseware.mapper.CoursewareMapper;
+import com.coursemate.graph.entity.KnowledgeNode;
+import com.coursemate.graph.mapper.KnowledgeNodeMapper;
 import com.coursemate.integration.agent.AgentTraceStep;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -30,10 +32,16 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 学习档案业务实现，所有查询与写操作均以当前登录用户为隔离条件。
@@ -54,6 +62,7 @@ public class ArchiveServiceImpl implements ArchiveService {
     private final WrongQuestionMapper wrongQuestionMapper;
     private final MessageMapper messageMapper;
     private final CoursewareMapper coursewareMapper;
+    private final KnowledgeNodeMapper knowledgeNodeMapper;
     private final ObjectMapper objectMapper;
 
     public ArchiveServiceImpl(ArchiveQueryMapper archiveQueryMapper,
@@ -61,12 +70,14 @@ public class ArchiveServiceImpl implements ArchiveService {
                               WrongQuestionMapper wrongQuestionMapper,
                               MessageMapper messageMapper,
                               CoursewareMapper coursewareMapper,
+                              KnowledgeNodeMapper knowledgeNodeMapper,
                               ObjectMapper objectMapper) {
         this.archiveQueryMapper = archiveQueryMapper;
         this.noteMapper = noteMapper;
         this.wrongQuestionMapper = wrongQuestionMapper;
         this.messageMapper = messageMapper;
         this.coursewareMapper = coursewareMapper;
+        this.knowledgeNodeMapper = knowledgeNodeMapper;
         this.objectMapper = objectMapper;
     }
 
@@ -165,35 +176,153 @@ public class ArchiveServiceImpl implements ArchiveService {
         String question = normalizeRequired(request.question(), "请填写题目内容", MAX_QUESTION_LENGTH);
         String answer = normalizeOptional(request.answer(), MAX_ANSWER_LENGTH, "参考答案最多 10000 个字符");
         String analysis = normalizeOptional(request.analysis(), MAX_ANALYSIS_LENGTH, "解析最多 10000 个字符");
-        validateCoursewareId(request.coursewareId());
+        Long coursewareId = request.coursewareId();
+        validateCoursewareId(coursewareId);
+        if (request.knowledgeNodeId() != null && request.knowledgeNodeId() <= 0) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "知识点编号不合法");
+        }
+
+        KnowledgeNode selectedNode = null;
+        if (request.knowledgeNodeId() != null) {
+            selectedNode = knowledgeNodeMapper.selectById(request.knowledgeNodeId());
+            if (selectedNode == null) {
+                throw new BizException(ErrorCode.NOT_FOUND, "知识点不存在或无权访问");
+            }
+            if (coursewareId != null && !Objects.equals(coursewareId, selectedNode.getCoursewareId())) {
+                throw new BizException(ErrorCode.INVALID_PARAM, "知识点与课件不匹配");
+            }
+            coursewareId = selectedNode.getCoursewareId();
+        }
 
         String coursewareName = null;
-        if (request.coursewareId() != null) {
-            Courseware courseware = coursewareMapper.selectById(request.coursewareId());
+        List<KnowledgeNode> nodes = List.of();
+        if (coursewareId != null) {
+            Courseware courseware = coursewareMapper.selectById(coursewareId);
             if (courseware == null || !Objects.equals(courseware.getUserId(), userId)) {
                 throw new BizException(ErrorCode.NOT_FOUND, "课件不存在或无权访问");
             }
             coursewareName = courseware.getFileName();
+            nodes = knowledgeNodeMapper.selectByCoursewareId(coursewareId);
+            if (selectedNode == null) {
+                selectedNode = matchKnowledgeNode(question, nodes);
+            }
         }
 
         WrongQuestion wrongQuestion = new WrongQuestion();
         wrongQuestion.setUserId(userId);
-        wrongQuestion.setCoursewareId(request.coursewareId());
+        wrongQuestion.setCoursewareId(coursewareId);
+        wrongQuestion.setKnowledgeNodeId(selectedNode == null ? null : selectedNode.getId());
         wrongQuestion.setQuestion(question);
         wrongQuestion.setAnswer(answer);
         wrongQuestion.setAnalysis(analysis);
         wrongQuestion.setCreatedAt(LocalDateTime.now());
         wrongQuestionMapper.insert(wrongQuestion);
 
+        if (selectedNode != null) {
+            updateMasteryPath(selectedNode, nodes);
+        }
+
         WrongQuestionVO vo = new WrongQuestionVO();
         vo.setId(wrongQuestion.getId());
         vo.setCoursewareId(wrongQuestion.getCoursewareId());
         vo.setCoursewareName(coursewareName);
+        vo.setKnowledgeNodeId(wrongQuestion.getKnowledgeNodeId());
+        vo.setKnowledgeNodeName(selectedNode == null ? null : selectedNode.getName());
         vo.setQuestion(question);
         vo.setAnswer(answer);
         vo.setAnalysis(analysis);
         vo.setCreatedAt(wrongQuestion.getCreatedAt());
         return vo;
+    }
+
+    /**
+     * 错题优先匹配小节节点：先做标题去前缀后的完整包含匹配，再按二元片段重合度打分；
+     * 都匹配不到时挂到根节点，确保统计仍能沿树向上汇总。
+     */
+    private static KnowledgeNode matchKnowledgeNode(String question, List<KnowledgeNode> nodes) {
+        if (nodes == null || nodes.isEmpty()) {
+            return null;
+        }
+        List<KnowledgeNode> sectionNodes = nodes.stream()
+                .filter(node -> node.getParentId() != null)
+                .toList();
+        List<KnowledgeNode> candidates = sectionNodes.isEmpty() ? nodes : sectionNodes;
+        String normalizedQuestion = normalizeMatchText(question);
+
+        KnowledgeNode best = null;
+        int bestScore = 0;
+        int bestNameLength = 0;
+        for (KnowledgeNode node : candidates) {
+            String key = normalizeNodeKey(node.getName());
+            if (key.length() < 2) {
+                continue;
+            }
+            int score = matchScore(normalizedQuestion, key);
+            if (score > 0 && (score > bestScore || (score == bestScore && key.length() > bestNameLength))) {
+                best = node;
+                bestScore = score;
+                bestNameLength = key.length();
+            }
+        }
+        if (best != null) {
+            return best;
+        }
+        return nodes.stream()
+                .filter(node -> node.getParentId() == null)
+                .findFirst()
+                .orElse(nodes.get(0));
+    }
+
+    private static int matchScore(String normalizedQuestion, String nodeKey) {
+        if (normalizedQuestion.contains(nodeKey)) {
+            return 1000 + nodeKey.length();
+        }
+        int hits = 0;
+        for (int i = 0; i + 1 < nodeKey.length(); i++) {
+            if (normalizedQuestion.contains(nodeKey.substring(i, i + 2))) {
+                hits++;
+            }
+        }
+        return hits > 0 ? hits * 10 + nodeKey.length() : 0;
+    }
+
+    private static String normalizeNodeKey(String name) {
+        if (name == null) {
+            return "";
+        }
+        String value = name.trim().toLowerCase(Locale.ROOT);
+        value = value.replaceFirst("^第\\s*[一二三四五六七八九十百千0-9]+\\s*[章节部分讲]\\s*", "");
+        value = value.replaceFirst("^\\d+(?:\\.\\d+)*\\s*", "");
+        value = value.replaceFirst("^[一二三四五六七八九十百]+[、.．]\\s*", "");
+        return normalizeMatchText(value);
+    }
+
+    private static String normalizeMatchText(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", "");
+    }
+
+    private void updateMasteryPath(KnowledgeNode selectedNode, List<KnowledgeNode> nodes) {
+        Map<Long, KnowledgeNode> nodeById = new LinkedHashMap<>();
+        for (KnowledgeNode node : nodes) {
+            if (node.getId() != null) {
+                nodeById.put(node.getId(), node);
+            }
+        }
+        if (selectedNode.getId() != null) {
+            nodeById.put(selectedNode.getId(), selectedNode);
+        }
+
+        Set<Long> visited = new HashSet<>();
+        KnowledgeNode current = selectedNode;
+        while (current != null && current.getId() != null && visited.add(current.getId())) {
+            current.setMasteryLevel(1);
+            current.setAccuracy(BigDecimal.ZERO.setScale(2));
+            knowledgeNodeMapper.updateById(current);
+            current = current.getParentId() == null ? null : nodeById.get(current.getParentId());
+        }
     }
 
     private List<MessageVO> loadMessages(Long conversationId) {

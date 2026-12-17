@@ -72,7 +72,12 @@ class AgentClientTest {
                           "parseMessage": null,
                           "charCount": 1234,
                           "indexed": true,
-                          "finished": true
+                          "finished": true,
+                          "sections": ["第一章 极限", "1.1 极限的定义"],
+                          "paragraphs": [
+                            {"seq": 1, "section": "第一章 极限", "content": "极限的定义"},
+                            {"seq": 2, "section": "1.1 极限的定义", "content": "两个重要极限"}
+                          ]
                         }
                         """, MediaType.APPLICATION_JSON));
 
@@ -82,6 +87,11 @@ class AgentClientTest {
         assertEquals(10L, response.coursewareId());
         assertEquals(1, response.parseStatus());
         assertEquals(1234, response.charCount());
+        assertEquals(2, response.sections().size());
+        assertEquals("第一章 极限", response.sections().get(0));
+        assertEquals(2, response.paragraphs().size());
+        assertEquals("1.1 极限的定义", response.paragraphs().get(1).section());
+        assertEquals("两个重要极限", response.paragraphs().get(1).content());
         server.verify();
     }
 

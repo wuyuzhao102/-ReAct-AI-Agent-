@@ -119,10 +119,12 @@ public interface ArchiveQueryMapper {
 
     @Select("""
             <script>
-            SELECT w.id, w.courseware_id, w.question, w.answer, w.analysis, w.created_at,
-                   cw.file_name AS courseware_name
+            SELECT w.id, w.courseware_id, w.knowledge_node_id, w.question, w.answer, w.analysis, w.created_at,
+                   cw.file_name AS courseware_name,
+                   kn.name AS knowledge_node_name
             FROM t_wrong_question w
             LEFT JOIN t_courseware cw ON cw.id = w.courseware_id
+            LEFT JOIN t_knowledge_node kn ON kn.id = w.knowledge_node_id
             WHERE w.user_id = #{userId}
               <if test="coursewareId != null">
                 AND w.courseware_id = #{coursewareId}

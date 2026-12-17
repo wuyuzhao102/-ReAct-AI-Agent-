@@ -10,6 +10,8 @@ public class WrongQuestionVO {
     private Long id;
     private Long coursewareId;
     private String coursewareName;
+    private Long knowledgeNodeId;
+    private String knowledgeNodeName;
     private String question;
     private String answer;
     private String analysis;
@@ -37,6 +39,22 @@ public class WrongQuestionVO {
 
     public void setCoursewareName(String coursewareName) {
         this.coursewareName = coursewareName;
+    }
+
+    public Long getKnowledgeNodeId() {
+        return knowledgeNodeId;
+    }
+
+    public void setKnowledgeNodeId(Long knowledgeNodeId) {
+        this.knowledgeNodeId = knowledgeNodeId;
+    }
+
+    public String getKnowledgeNodeName() {
+        return knowledgeNodeName;
+    }
+
+    public void setKnowledgeNodeName(String knowledgeNodeName) {
+        this.knowledgeNodeName = knowledgeNodeName;
     }
 
     public String getQuestion() {

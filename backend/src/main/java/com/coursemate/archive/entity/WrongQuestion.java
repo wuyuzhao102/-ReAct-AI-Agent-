@@ -19,6 +19,8 @@ public class WrongQuestion {
 
     private Long coursewareId;
 
+    private Long knowledgeNodeId;
+
     private String question;
 
     private String answer;
@@ -49,6 +51,14 @@ public class WrongQuestion {
 
     public void setCoursewareId(Long coursewareId) {
         this.coursewareId = coursewareId;
+    }
+
+    public Long getKnowledgeNodeId() {
+        return knowledgeNodeId;
+    }
+
+    public void setKnowledgeNodeId(Long knowledgeNodeId) {
+        this.knowledgeNodeId = knowledgeNodeId;
     }
 
     public String getQuestion() {
