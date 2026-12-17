@@ -131,20 +131,43 @@ def test_study_plan_rejects_past_date():
 
 
 # ---------------- 归档 ----------------
-def test_archive_writes_note_to_store():
-    tool = make_archive_tool(user_id=7, session_id="sess-1")
+def test_archive_submits_draft_without_claiming_success():
+    box = ToolBox(user_id=7, session_id="sess-1")
+    tool = box.registry.get("笔记归档")
     out = tool.run(title="极限复习提纲", content="极限定义与两个重要极限")
-    assert "已归档" in out
-    notes = store.list_notes(7)
-    assert len(notes) == 1
-    assert notes[0].title == "极限复习提纲"
-    # 只对本人可见
-    assert store.list_notes(8) == []
+
+    assert "等待业务层保存" in out
+    assert "已归档" not in out
+    assert box.archive_draft is not None
+    assert box.archive_draft.title == "极限复习提纲"
+    assert box.archive_draft.content == "极限定义与两个重要极限"
+
+
+def test_archive_keeps_first_draft_when_called_twice():
+    box = ToolBox(user_id=7, session_id="sess-1")
+    tool = box.registry.get("笔记归档")
+    tool.run(title="第一条", content="第一条正文")
+    second = tool.run(title="第二条", content="第二条正文")
+
+    assert "已提交过" in second
+    assert box.archive_draft is not None
+    assert box.archive_draft.title == "第一条"
 
 
 def test_archive_rejects_empty_content():
+    box = ToolBox(user_id=7, session_id="s")
+    out = box.registry.get("笔记归档").run(title="空", content="   ")
+
+    assert "归档失败" in out
+    assert box.archive_draft is None
+
+
+def test_archive_without_business_writer_fails_explicitly():
     tool = make_archive_tool(user_id=7, session_id="s")
-    assert "未归档" in tool.run(title="空", content="   ")
+    out = tool.run(title="标题", content="正文")
+
+    assert "归档失败" in out
+    assert "没有业务层写入通道" in out
 
 
 # ---------------- 检索分词 ----------------

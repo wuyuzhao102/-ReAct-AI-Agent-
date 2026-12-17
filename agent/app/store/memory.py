@@ -30,14 +30,6 @@ class CoursewareDoc:
 
 
 @dataclass
-class Note:
-    id: int
-    user_id: int
-    title: str
-    content: str
-
-
-@dataclass
 class SearchHit:
     courseware_id: int
     courseware_title: str
@@ -64,8 +56,6 @@ def query_terms(query: str) -> set[str]:
 @dataclass
 class InMemoryStore:
     _docs: dict[int, CoursewareDoc] = field(default_factory=dict)
-    _notes: dict[int, Note] = field(default_factory=dict)
-    _next_note_id: int = 1
 
     # ---------------- 课件 ----------------
     def add_courseware(
@@ -98,6 +88,15 @@ class InMemoryStore:
         if user_id is None:
             return docs
         return [doc for doc in docs if doc.user_id == user_id]
+
+    def replace_user_courseware(self, user_id: int, docs: list[CoursewareDoc]) -> None:
+        """用业务层索引快照替换该用户的内存课件，避免残留旧解析或演示数据。"""
+        self._docs = {
+            doc_id: doc for doc_id, doc in self._docs.items() if doc.user_id != user_id
+        }
+        for doc in docs:
+            doc.user_id = user_id
+            self._docs[doc.id] = doc
 
     def search(
         self,
@@ -151,21 +150,9 @@ class InMemoryStore:
             if para.strip()
         ]
 
-    # ---------------- 笔记 ----------------
-    def add_note(self, user_id: int, title: str, content: str) -> Note:
-        note = Note(id=self._next_note_id, user_id=user_id, title=title, content=content)
-        self._notes[note.id] = note
-        self._next_note_id += 1
-        return note
-
-    def list_notes(self, user_id: int) -> list[Note]:
-        return [n for n in self._notes.values() if n.user_id == user_id]
-
     # ---------------- 测试用 ----------------
     def clear(self) -> None:
         self._docs.clear()
-        self._notes.clear()
-        self._next_note_id = 1
 
 
 # 进程内单例（开发期够用；多 worker 部署时需替换为真实存储）
