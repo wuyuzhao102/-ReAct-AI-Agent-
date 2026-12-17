@@ -5,6 +5,7 @@ import com.coursemate.common.api.PageResult;
 import com.coursemate.common.exception.BizException;
 import com.coursemate.common.exception.ErrorCode;
 import com.coursemate.courseware.entity.Courseware;
+import com.coursemate.courseware.event.CoursewareUploadedEvent;
 import com.coursemate.courseware.mapper.CoursewareMapper;
 import com.coursemate.courseware.service.FileStorageService;
 import com.coursemate.courseware.vo.CoursewareDownload;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.mock.web.MockMultipartFile;
@@ -46,11 +48,14 @@ class CoursewareServiceImplTest {
     @Mock
     private FileStorageService fileStorageService;
 
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
     private CoursewareServiceImpl coursewareService;
 
     @BeforeEach
     void setUp() {
-        coursewareService = new CoursewareServiceImpl(coursewareMapper, fileStorageService);
+        coursewareService = new CoursewareServiceImpl(coursewareMapper, fileStorageService, eventPublisher);
     }
 
     @Test
@@ -76,6 +81,10 @@ class CoursewareServiceImplTest {
         assertEquals(0, saved.getParseStatus());
         assertEquals(0, saved.getDeleted());
         assertNotNull(saved.getCreatedAt());
+        ArgumentCaptor<CoursewareUploadedEvent> eventCaptor = ArgumentCaptor.forClass(CoursewareUploadedEvent.class);
+        verify(eventPublisher).publishEvent(eventCaptor.capture());
+        assertEquals(100L, eventCaptor.getValue().coursewareId());
+        assertEquals("11/uuid.pdf", eventCaptor.getValue().filePath());
     }
 
     @Test

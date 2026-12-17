@@ -75,6 +75,11 @@ public class FileStorageServiceImpl implements FileStorageService {
         }
     }
 
+    @Override
+    public Path resolveAbsolutePath(String relativePath) {
+        return resolveSafe(relativePath);
+    }
+
     /** 解析相对路径并确认没有跳出存储根目录。 */
     private Path resolveSafe(String relativePath) {
         if (relativePath == null || relativePath.isBlank()) {

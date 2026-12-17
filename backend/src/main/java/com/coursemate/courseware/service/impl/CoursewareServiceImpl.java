@@ -12,11 +12,13 @@ import com.coursemate.common.exception.ErrorCode;
 import com.coursemate.common.security.OwnershipGuard;
 import com.coursemate.common.util.FileNameUtil;
 import com.coursemate.courseware.entity.Courseware;
+import com.coursemate.courseware.event.CoursewareUploadedEvent;
 import com.coursemate.courseware.mapper.CoursewareMapper;
 import com.coursemate.courseware.service.CoursewareService;
 import com.coursemate.courseware.service.FileStorageService;
 import com.coursemate.courseware.vo.CoursewareDownload;
 import com.coursemate.courseware.vo.CoursewareVO;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,10 +45,14 @@ public class CoursewareServiceImpl implements CoursewareService {
 
     private final CoursewareMapper coursewareMapper;
     private final FileStorageService fileStorageService;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public CoursewareServiceImpl(CoursewareMapper coursewareMapper, FileStorageService fileStorageService) {
+    public CoursewareServiceImpl(CoursewareMapper coursewareMapper,
+                                 FileStorageService fileStorageService,
+                                 ApplicationEventPublisher eventPublisher) {
         this.coursewareMapper = coursewareMapper;
         this.fileStorageService = fileStorageService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -68,6 +74,8 @@ public class CoursewareServiceImpl implements CoursewareService {
             courseware.setDeleted(0);
             courseware.setCreatedAt(LocalDateTime.now());
             coursewareMapper.insert(courseware);
+            eventPublisher.publishEvent(new CoursewareUploadedEvent(
+                    courseware.getId(), userId, storedPath, courseware.getFileName(), normalizedCourseName));
             return toVO(courseware);
         } catch (RuntimeException exception) {
             // 写库失败时把刚落盘的文件删掉，避免留下无人引用的孤儿文件

@@ -3,6 +3,8 @@ package com.coursemate.courseware.service;
 import org.springframework.core.io.Resource;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.file.Path;
+
 /**
  * 课件原件的落盘与读取：按用户分目录存储，存储文件名使用 UUID，避免重名覆盖与路径穿越。
  */
@@ -22,4 +24,9 @@ public interface FileStorageService {
      * 删除文件；仅用于上传写库失败后的清理。
      */
     void delete(String relativePath);
+
+    /**
+     * 把存储相对路径解析为服务端绝对路径，供智能体解析服务读取同一份文件。
+     */
+    Path resolveAbsolutePath(String relativePath);
 }
