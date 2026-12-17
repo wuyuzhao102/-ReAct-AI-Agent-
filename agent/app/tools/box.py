@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from app.tools.archive import make_archive_tool
 from app.tools.base import ToolRegistry
-from app.tools.courseware import SEARCH_COURSEWARE
+from app.tools.courseware import make_search_tool
 from app.tools.exercise import GENERATE_EXERCISES
 from app.tools.plan import GENERATE_STUDY_PLAN
 
@@ -27,7 +27,7 @@ class ToolBox:
 
         self.registry = ToolRegistry()
         self.registry.register(
-            SEARCH_COURSEWARE,
+            make_search_tool(user_id),
             GENERATE_EXERCISES,
             GENERATE_STUDY_PLAN,
             make_archive_tool(user_id, session_id),

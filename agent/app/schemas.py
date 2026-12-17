@@ -50,3 +50,35 @@ class ChatResponse(BaseModel):
     answer: str = Field(description="Markdown 格式的回答")
     trace: list[TraceStep] = Field(default_factory=list, description="ReAct 思考轨迹")
     finished: bool = Field(default=True, description="本轮任务是否已完成")
+
+
+class ParseRequest(BaseModel):
+    """Java 业务层发起的课件解析请求。"""
+
+    model_config = ConfigDict(populate_by_name=True, title="解析请求")
+
+    courseware_id: int = Field(alias="coursewareId", gt=0, description="课件编号，对应 t_courseware.id")
+    user_id: int = Field(alias="userId", gt=0, description="课件所属用户编号，用于检索隔离")
+    file_path: str = Field(
+        alias="filePath",
+        min_length=1,
+        description="课件文件路径；相对路径以 UPLOAD_ROOT 为基准",
+    )
+    file_name: str = Field(
+        default="", alias="fileName", description="原始文件名，用于展示与识别格式"
+    )
+
+
+class ParseResponse(BaseModel):
+    """课件解析结果；parseStatus：1 已完成 / 2 解析失败。"""
+
+    model_config = ConfigDict(populate_by_name=True, title="解析响应")
+
+    courseware_id: int = Field(alias="coursewareId", description="课件编号")
+    parse_status: int = Field(alias="parseStatus", description="解析状态：1 已完成 / 2 解析失败")
+    parse_message: str | None = Field(
+        default=None, alias="parseMessage", description="失败原因（成功时为空）"
+    )
+    char_count: int = Field(default=0, alias="charCount", description="清洗后的正文字数")
+    indexed: bool = Field(default=False, description="是否已写入检索索引")
+    finished: bool = Field(default=True, description="本次解析是否结束")

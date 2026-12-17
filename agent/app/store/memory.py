@@ -21,6 +21,8 @@ class CoursewareDoc:
     id: int
     title: str
     text: str
+    # 课件归属用户；检索时按此隔离，只让本人查到自己上传的课件
+    user_id: int | None = None
 
 
 @dataclass
@@ -61,14 +63,32 @@ class InMemoryStore:
     _next_note_id: int = 1
 
     # ---------------- 课件 ----------------
-    def add_courseware(self, doc_id: int, title: str, text: str) -> None:
-        self._docs[doc_id] = CoursewareDoc(id=doc_id, title=title, text=text)
+    def add_courseware(
+        self,
+        doc_id: int,
+        title: str,
+        text: str,
+        user_id: int | None = None,
+    ) -> None:
+        self._docs[doc_id] = CoursewareDoc(
+            id=doc_id, title=title, text=text, user_id=user_id
+        )
 
-    def list_courseware(self) -> list[CoursewareDoc]:
-        return list(self._docs.values())
+    def remove_courseware(self, doc_id: int) -> bool:
+        return self._docs.pop(doc_id, None) is not None
+
+    def list_courseware(self, user_id: int | None = None) -> list[CoursewareDoc]:
+        docs = list(self._docs.values())
+        if user_id is None:
+            return docs
+        return [doc for doc in docs if doc.user_id == user_id]
 
     def search(
-        self, query: str, courseware_id: int | None = None, top_k: int = 3
+        self,
+        query: str,
+        courseware_id: int | None = None,
+        top_k: int = 3,
+        user_id: int | None = None,
     ) -> list[SearchHit]:
         terms = query_terms(query)
         if not terms:
@@ -79,6 +99,9 @@ class InMemoryStore:
             docs = [doc] if doc else []
         else:
             docs = list(self._docs.values())
+
+        if user_id is not None:
+            docs = [doc for doc in docs if doc.user_id == user_id]
 
         hits: list[SearchHit] = []
         for doc in docs:
@@ -144,4 +167,6 @@ def boot_demo_data() -> None:
     """开发期灌入一份样例课件，方便前后端联调；接入真实上传后删掉此函数。"""
     if store.list_courseware():
         return
-    store.add_courseware(1, "高等数学（上）· 第一章 极限", DEMO_COURSEWARE)
+    store.add_courseware(
+        1, "高等数学（上）· 第一章 极限", DEMO_COURSEWARE, user_id=1
+    )

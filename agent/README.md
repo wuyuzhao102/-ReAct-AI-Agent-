@@ -1,6 +1,6 @@
 # 🐍 agent · Python 智能体模块（ReAct Agent）
 
-> **负责人**：成员 3 ｜ **工作分支**：`feature/agent` ｜ **状态**：🚧 开发中（规则引擎 + 大模型决策器已就绪）
+> **负责人**：成员 3 ｜ **工作分支**：`feature/agent` ｜ **状态**：🚧 开发中（规则 + 大模型双决策器、课件解析已就绪）
 > 🔥 **这是本项目的核心亮点模块**，也是答辩时最容易被追问的部分。
 
 ## 技术栈
@@ -54,11 +54,13 @@ agent/
 ├── .env.example                  # ✅ 环境变量示例（真 Key 放本地 .env）
 ├── pytest.ini                    # ✅ 测试配置
 ├── app/
-│   ├── main.py                   # ✅ FastAPI 入口（/、/health、/agent/tools、/agent/chat）
+│   ├── main.py                   # ✅ FastAPI 入口（/、/health、/agent/tools、/agent/chat、/agent/parse）
 │   ├── config.py                 # ✅ 配置（环境变量 / .env）
 │   ├── schemas.py                # ✅ 与 Java 层的数据契约
 │   ├── parsers/
-│   │   └── cleaner.py            # ✅ 课件文本清洗
+│   │   ├── cleaner.py            # ✅ 课件文本清洗
+│   │   ├── extractor.py          # ✅ PDF / Word 文本提取（pypdf / python-docx）
+│   │   └── pipeline.py           # ✅ 解析流程：解析 → 清洗 → 写入检索索引
 │   ├── store/
 │   │   └── memory.py             # ✅ 内存数据层（接 MySQL 后替换）
 │   ├── tools/
@@ -78,6 +80,7 @@ agent/
     ├── test_tools.py             # ✅ 四个工具
     ├── test_react_loop.py        # ✅ 循环与安全阀
     ├── test_llm_reasoner.py      # ✅ 大模型决策器（离线 Mock）
+    ├── test_parse.py             # ✅ 课件解析接口（PDF/Word、失败原因、用户隔离）
     └── test_cleaner.py           # ✅ 文本清洗
 ```
 
@@ -111,6 +114,40 @@ ChatResponse { answer(Markdown), trace[思考轨迹], finished }
 - 超时：单次模型调用 `LLM_TIMEOUT_SECONDS`（默认 30s），整次对话 `AGENT_TIMEOUT_SECONDS`（默认 120s，到点带已有轨迹中止）。
 
 相关设计思路记录见 [docs/learnharness-notes.md](docs/learnharness-notes.md)（借鉴 LearnHarness，「过程可见 + 错误可纠正」）。
+
+## 课件解析（POST /agent/parse）
+
+上传课件后由 Java 业务层异步调用，把 PDF / Word 提取成可检索文本并写入该用户的索引。
+
+**请求（camelCase，与 Java 一致）**
+
+```json
+{
+  "coursewareId": 101,
+  "userId": 7,
+  "filePath": "7/9f1c...pdf",
+  "fileName": "高等数学.pdf"
+}
+```
+
+- `filePath` 为相对路径时以 `UPLOAD_ROOT`（默认 `uploads`）为基准；也接受绝对路径。相对路径禁止跳出根目录。
+- 支持 `.pdf`（pypdf）与 `.docx`（python-docx）；旧版 `.doc` 返回可读失败原因，需另存为 `.docx`。
+
+**响应**（解析失败同样返回 200，用 `parseStatus` 区分）
+
+```json
+{
+  "coursewareId": 101,
+  "parseStatus": 1,
+  "parseMessage": null,
+  "charCount": 2345,
+  "indexed": true,
+  "finished": true
+}
+```
+
+`parseStatus`：`1` 已完成 / `2` 解析失败（`parseMessage` 为中文原因，如「未提取到文字（疑似扫描件）」）。
+解析成功后文本进入内存索引，`课件检索` 工具按 `userId` 隔离，只能检索到本人课件。
 
 
 ## 本地运行（VS Code）

@@ -9,6 +9,7 @@
     GET  /health        健康检查
     GET  /agent/tools   当前可用工具清单（调试用）
     POST /agent/chat    ReAct 对话
+    POST /agent/parse   课件解析（PDF / Word 文本提取并写入检索索引）
 """
 
 import json
@@ -18,10 +19,11 @@ from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
 from app.config import get_settings
+from app.parsers.pipeline import parse_and_index
 from app.react.agent import ReActAgent
 from app.react.llm_reasoner import LLMReasoner
 from app.react.reasoner import RuleBasedReasoner
-from app.schemas import ChatRequest, ChatResponse
+from app.schemas import ChatRequest, ChatResponse, ParseRequest, ParseResponse
 from app.store.memory import boot_demo_data
 from app.tools.box import ToolBox
 
@@ -30,7 +32,7 @@ settings = get_settings()
 # ---- 接口文档里显示的标签（中文）----
 标签 = [
     {"name": "基础信息", "description": "服务信息与健康检查"},
-    {"name": "智能体", "description": "工具清单与 ReAct 对话"},
+    {"name": "智能体", "description": "工具清单、ReAct 对话与课件解析"},
 ]
 
 # ---- 数据模型在文档里的中文名 ----
@@ -38,6 +40,8 @@ settings = get_settings()
     "ChatRequest": "对话请求",
     "ChatResponse": "对话响应",
     "TraceStep": "思考轨迹",
+    "ParseRequest": "解析请求",
+    "ParseResponse": "解析响应",
     "HTTPValidationError": "参数校验失败",
     "ValidationError": "字段校验失败",
 }
@@ -138,6 +142,39 @@ def chat(request: ChatRequest) -> ChatResponse:
         timeout_seconds=settings.agent_timeout_seconds,
     )
     return agent.run(request.question)
+
+
+@app.post("/agent/parse", response_model=ParseResponse, tags=["智能体"], summary="解析课件", description="提取 PDF / Word 课件的文字、清洗并写入检索索引；失败时返回可读原因。")
+def parse_courseware(request: ParseRequest) -> ParseResponse:
+    """解析课件并写入该用户的检索索引。
+
+    该接口由 Java 业务层在上传课件后异步调用；解析失败也返回 200，
+    通过 parseStatus=2 与 parseMessage 说明原因，便于业务层回写状态。
+    """
+    outcome = parse_and_index(
+        courseware_id=request.courseware_id,
+        file_path=request.file_path,
+        file_name=request.file_name,
+        user_id=request.user_id,
+        upload_root=settings.upload_root,
+    )
+    if outcome.ok:
+        return ParseResponse(
+            courseware_id=request.courseware_id,
+            parse_status=1,
+            parse_message=None,
+            char_count=outcome.char_count,
+            indexed=True,
+            finished=True,
+        )
+    return ParseResponse(
+        courseware_id=request.courseware_id,
+        parse_status=2,
+        parse_message=outcome.message or "课件解析失败，请稍后重试",
+        char_count=0,
+        indexed=False,
+        finished=True,
+    )
 
 
 def 生成中文接口文档() -> dict:
