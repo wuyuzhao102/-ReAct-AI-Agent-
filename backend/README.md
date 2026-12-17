@@ -23,7 +23,7 @@
 - 学习档案：笔记列表/详情/逻辑删除/筛选、历史会话列表/详情（支持主键、sessionId）、错题列表与手动录入；错题支持显式指定知识点或按题目自动匹配知识点，并沿父链更新 `mastery_level`、`accuracy`。
 - 知识图谱：返回真实 `parentId` 树结构、`section` 来源小节、每个节点及祖先汇总的 `wrongCount`、`questionCount`、`wrongQuestions` 与掌握度；当前只有错题记录，有错题节点为薄弱（1）、正确率 0，未涉及节点为 0。
 - 公共能力：统一响应、错误码、异常处理、分页、当前用户上下文、归属校验、CORS、OpenAPI、MyBatis-Plus 分页与防全表更新插件。
-- 8 张业务表建表脚本与 126 个单元测试。
+- 8 张业务表建表脚本与 130 个单元测试。
 
 ## 目录结构
 
@@ -106,14 +106,14 @@ mvn spring-boot:run
 curl.exe http://localhost:8080/api/health
 ```
 
-当前 126 个单元测试全部通过。临时 MySQL + 智能体桩完成 71 项后端链路检查；另用真实 FastAPI 智能体完成 20 项联合检查，覆盖上传解析、段落落库、归档真实编号回填以及“重启智能体后从业务层恢复索引并继续检索”。
+当前 130 个单元测试全部通过。临时 MySQL + 智能体桩完成 71 项后端链路检查；另用真实 FastAPI 智能体完成 20 项联合检查，覆盖上传解析、段落落库、归档真实编号回填以及“重启智能体后从业务层恢复索引并继续检索”。
 
 ## 数据库
 
 - 建表脚本在 `sql/schema.sql`，创建 `coursemate` 库与 8 张业务表。
 - `t_conversation` 增加 `session_id` 唯一字段，用于承接前端会话编号（UUID）并与数据库主键对应；历史会话仍可通过主键继续对话。
 - 解析成功时用 `paragraphs` 重建 `t_courseware_text`，并按 `sections` 维护 `t_knowledge_node` 的课件根节点与小节子节点；重复解析复用已存在节点，保留错题关联和掌握度。
-- `t_wrong_question` 增加 `knowledge_node_id` 外键；错题录入后关联小节（匹配不到时挂根节点），节点和祖先节点更新为薄弱、正确率 0。已有数据库执行一次 `sql/migration_knowledge_graph.sql`，全新数据库直接用 `sql/schema.sql`。
+- `t_wrong_question` 增加 `knowledge_node_id` 外键；错题录入后关联小节（匹配不到时挂根节点），节点和祖先节点更新为薄弱、正确率 0。已有数据库执行一次 `sql/migration_knowledge_graph.sql`，全新数据库直接用 `sql/schema.sql`；后端启动时也会检查该列并在缺失时自动补齐，避免旧库漏迁移导致图谱/错题接口报 `Unknown column 'knowledge_node_id'`。
 - 当前只有错题数据源，因此掌握度只区分“未涉及 / 薄弱”；“已掌握”需要后续答对记录来源，后端字段与图谱返回已预留支持。
 - 本机联调使用临时 MySQL 5.7 实例；项目目标版本为 MySQL 8.0，部署前需在 8.0 环境复验建表与接口。
 
