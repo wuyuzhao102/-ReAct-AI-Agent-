@@ -1,0 +1,33 @@
+{
+  "name": "coursemate-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CourseMate 校园课程学习助手 · Vue3 前端",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "mock": "node scripts/dev-mock.mjs",
+    "walkthrough": "node scripts/walkthrough.mjs"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "axios": "^1.22.0",
+    "element-plus": "^2.14.9",
+    "katex": "^0.19.1",
+    "markdown-it": "^15.1.0",
+    "pinia": "^4.1.0",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.1",
+    "@vue/test-utils": "^2.6.0",
+    "jsdom": "^29.1.1",
+    "playwright": "^1.66.0",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
