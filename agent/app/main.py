@@ -27,6 +27,7 @@ from app.react.reasoner import RuleBasedReasoner
 from app.schemas import (
     ChatRequest,
     ChatResponse,
+    HistoryMessage,
     ParseParagraph,
     ParseRequest,
     ParseResponse,
@@ -47,6 +48,7 @@ settings = get_settings()
 模型中文名 = {
     "ChatRequest": "对话请求",
     "ChatResponse": "对话响应",
+    "HistoryMessage": "历史消息",
     "TraceStep": "思考轨迹",
     "ParseRequest": "解析请求",
     "ParseResponse": "解析响应",
@@ -118,7 +120,7 @@ def list_tools() -> dict:
     }
 
 
-def _build_reasoner():
+def _build_reasoner(history: list[HistoryMessage] | None = None):
     """配置了 API Key 就用大模型决策器（失败/超时自动降级规则引擎）；没配则直接用规则引擎。"""
     if settings.llm_configured:
         return LLMReasoner(
@@ -128,6 +130,7 @@ def _build_reasoner():
             timeout=settings.llm_timeout_seconds,
             temperature=settings.llm_temperature,
             max_tokens=settings.llm_max_tokens,
+            history=history,
             fallback=RuleBasedReasoner(),
         )
     return RuleBasedReasoner()
@@ -147,7 +150,7 @@ def chat(request: ChatRequest) -> ChatResponse:
     )
     agent = ReActAgent(
         toolbox=toolbox,
-        reasoner=_build_reasoner(),
+        reasoner=_build_reasoner(request.history),
         max_steps=settings.max_react_steps,
         timeout_seconds=settings.agent_timeout_seconds,
     )

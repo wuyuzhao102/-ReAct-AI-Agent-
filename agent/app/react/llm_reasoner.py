@@ -35,6 +35,11 @@ from app.tools.box import ToolBox
 # 单条 Observation 放进 prompt 时的上限，防止课件原文把上下文撑爆
 _MAX_OBSERVATION_CHARS = 2000
 
+# 会话历史限制：只带最近 8 条（约 4 轮），单条 ≤ 500 字，全部历史 ≤ 2000 字
+MAX_HISTORY_MESSAGES = 8
+MAX_HISTORY_MESSAGE_CHARS = 500
+MAX_HISTORY_TOTAL_CHARS = 2000
+
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 
 SYSTEM_PROMPT_HEADER = (
@@ -53,6 +58,52 @@ def _truncate(text: str, limit: int = _MAX_OBSERVATION_CHARS) -> str:
     if len(text) <= limit:
         return text
     return f"{text[:limit]}…（内容过长，已截断，原文共 {len(text)} 字）"
+
+
+def _history_value(item: Any, key: str) -> Any:
+    if isinstance(item, dict):
+        return item.get(key)
+    return getattr(item, key, None)
+
+
+def normalize_history(history: list[Any] | None) -> list[dict[str, str]]:
+    """整理历史消息：只留最近 8 条 user/assistant，逐条截断并限制总长度。
+
+    历史由 Java 层按 userId + sessionId 查好后传入，agent 不查库；
+    这里只做角色过滤与长度限制，防止把 system 消息或超长文本带进 prompt。
+    """
+    if not history:
+        return []
+
+    cleaned: list[dict[str, str]] = []
+    for item in history:
+        role = str(_history_value(item, "role") or "").strip().lower()
+        if role not in ("user", "assistant"):
+            continue
+        content = str(_history_value(item, "content") or "").strip()
+        if not content:
+            continue
+        if len(content) > MAX_HISTORY_MESSAGE_CHARS:
+            content = content[:MAX_HISTORY_MESSAGE_CHARS]
+        cleaned.append({"role": role, "content": content})
+
+    cleaned = cleaned[-MAX_HISTORY_MESSAGES:]
+
+    # 总长度从最新消息往前累加，优先保留最近的内容
+    kept: list[dict[str, str]] = []
+    used = 0
+    for message in reversed(cleaned):
+        remaining = MAX_HISTORY_TOTAL_CHARS - used
+        if remaining <= 0:
+            break
+        content = message["content"]
+        if len(content) > remaining:
+            content = content[:remaining]
+        if content:
+            kept.append({"role": message["role"], "content": content})
+            used += len(content)
+    kept.reverse()
+    return kept
 
 
 def _describe_tool(tool: Any) -> str:
@@ -170,6 +221,7 @@ class LLMReasoner:
         timeout: float = 30.0,
         temperature: float = 0.2,
         max_tokens: int = 2048,
+        history: list[Any] | None = None,
         fallback: Reasoner | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -179,6 +231,8 @@ class LLMReasoner:
         self.timeout = timeout
         self.temperature = temperature
         self.max_tokens = max_tokens
+        # 预先整理并截断历史，避免每轮决策重复处理同一份历史
+        self.history = normalize_history(history)
         self.fallback: Reasoner = fallback or RuleBasedReasoner()
         self._transport = transport
         self.degraded = False
@@ -242,13 +296,18 @@ class LLMReasoner:
         trace: list[TraceStep],
         toolbox: ToolBox,
     ) -> list[dict[str, str]]:
-        return [
-            {"role": "system", "content": build_system_prompt(toolbox)},
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": build_system_prompt(toolbox)}
+        ]
+        # 顺序：系统提示词 → 历史（user/assistant）→ 本轮问题与 ReAct 轨迹
+        messages.extend(self.history)
+        messages.append(
             {
                 "role": "user",
                 "content": build_history_text(question, trace, step),
-            },
-        ]
+            }
+        )
+        return messages
 
     # ---------------- HTTP ----------------
     @property

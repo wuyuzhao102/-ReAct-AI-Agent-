@@ -81,6 +81,69 @@ def test_chat_rejects_empty_question():
     assert resp.status_code == 422
 
 
+def test_chat_accepts_history_field():
+    """Java 侧携带最近历史消息（role/content）时应正常接收，history 缺省为空列表。"""
+    payload = {
+        "userId": 1,
+        "sessionId": "sess-history",
+        "coursewareId": 1,
+        "question": "继续帮我复习",
+        "history": [
+            {"role": "user", "content": "上一轮问题：极限的定义"},
+            {"role": "assistant", "content": "上一轮回答：极限是……"},
+        ],
+    }
+    resp = client.post("/agent/chat", json=payload)
+
+    assert resp.status_code == 200
+    assert resp.json()["finished"] is True
+    assert resp.json()["answer"]
+
+
+def test_chat_passes_history_to_reasoner(monkeypatch):
+    import app.main as main
+    from app.react.types import StepDecision
+
+    captured: dict = {}
+
+    class EchoReasoner:
+        def decide(self, **_: object) -> StepDecision:
+            return StepDecision(thought="直接回答", final_answer="好的")
+
+    def fake_build_reasoner(history=None):
+        captured["history"] = history
+        return EchoReasoner()
+
+    monkeypatch.setattr(main, "_build_reasoner", fake_build_reasoner)
+    resp = client.post(
+        "/agent/chat",
+        json={
+            "userId": 1,
+            "sessionId": "sess-history",
+            "question": "继续",
+            "history": [
+                {"role": "user", "content": "上一轮问题"},
+                {"role": "assistant", "content": "上一轮回答"},
+            ],
+        },
+    )
+
+    assert resp.status_code == 200
+    assert [m.role for m in captured["history"]] == ["user", "assistant"]
+    assert [m.content for m in captured["history"]] == ["上一轮问题", "上一轮回答"]
+
+
+def test_build_reasoner_passes_history_to_llm(monkeypatch):
+    import app.main as main
+
+    monkeypatch.setattr(main.settings, "llm_api_key", "sk-unit-test-key")
+    history = [main.HistoryMessage(role="user", content="上一轮问题")]
+    reasoner = main._build_reasoner(history)
+
+    assert isinstance(reasoner, main.LLMReasoner)
+    assert reasoner.history == [{"role": "user", "content": "上一轮问题"}]
+
+
 def test_build_reasoner_switches_by_llm_config(monkeypatch):
     """没配 Key 用规则引擎；配了 Key 用大模型决策器（循环与工具不变）。"""
     import app.main as main

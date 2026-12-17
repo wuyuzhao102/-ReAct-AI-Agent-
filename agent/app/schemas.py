@@ -29,6 +29,15 @@ class TraceStep(BaseModel):
     observation: str | None = Field(default=None, description="观察：工具返回了什么")
 
 
+class HistoryMessage(BaseModel):
+    """会话历史中的一条消息（由 Java 层按 userId + sessionId 查好后传入）。"""
+
+    model_config = ConfigDict(title="历史消息")
+
+    role: str = Field(max_length=16, description="消息角色：user 或 assistant")
+    content: str = Field(default="", description="消息正文（Markdown 文本）")
+
+
 class ChatRequest(BaseModel):
     """学生的一轮提问。"""
 
@@ -40,6 +49,10 @@ class ChatRequest(BaseModel):
         default=None, alias="coursewareId", description="指定课件编号；为空表示在该用户全部课件中检索"
     )
     question: str = Field(min_length=1, description="学生的自然语言问题")
+    history: list[HistoryMessage] = Field(
+        default_factory=list,
+        description="当前会话最近的历史消息；由 Java 层按 userId + sessionId 查询后传入，为空则不带历史",
+    )
 
 
 class ChatResponse(BaseModel):
