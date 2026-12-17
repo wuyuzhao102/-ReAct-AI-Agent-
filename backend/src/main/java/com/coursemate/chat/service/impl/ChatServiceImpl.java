@@ -11,8 +11,10 @@ import com.coursemate.courseware.mapper.CoursewareMapper;
 import com.coursemate.integration.agent.AgentChatRequest;
 import com.coursemate.integration.agent.AgentChatResponse;
 import com.coursemate.integration.agent.AgentClient;
+import com.coursemate.integration.agent.AgentHistoryMessage;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -23,6 +25,7 @@ public class ChatServiceImpl implements ChatService {
 
     private static final int PARSE_STATUS_PARSING = 0;
     private static final int PARSE_STATUS_DONE = 1;
+    private static final int MAX_HISTORY_MESSAGES = 10;
 
     private final AgentClient agentClient;
     private final ChatPersistenceService chatPersistenceService;
@@ -43,8 +46,10 @@ public class ChatServiceImpl implements ChatService {
         String question = normalizeQuestion(request.question());
         validateCourseware(request.coursewareId(), userId);
 
+        List<AgentHistoryMessage> history = chatPersistenceService.listRecentMessages(
+                userId, sessionId, MAX_HISTORY_MESSAGES);
         AgentChatResponse response = agentClient.chat(new AgentChatRequest(
-                userId, sessionId, request.coursewareId(), question));
+                userId, sessionId, request.coursewareId(), question, history));
         return chatPersistenceService.saveExchange(userId, sessionId, request.coursewareId(), question, response);
     }
 

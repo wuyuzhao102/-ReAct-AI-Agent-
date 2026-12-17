@@ -10,6 +10,7 @@ import com.coursemate.courseware.mapper.CoursewareMapper;
 import com.coursemate.integration.agent.AgentChatRequest;
 import com.coursemate.integration.agent.AgentChatResponse;
 import com.coursemate.integration.agent.AgentClient;
+import com.coursemate.integration.agent.AgentHistoryMessage;
 import com.coursemate.integration.agent.AgentTraceStep;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,8 +50,12 @@ class ChatServiceImplTest {
     }
 
     @Test
-    void sendUsesAuthenticatedUserAndPersistsExchange() {
+    void sendUsesAuthenticatedUserAndPassesRecentHistoryToAgent() {
         when(coursewareMapper.selectById(5L)).thenReturn(courseware(5L, 1L, 1));
+        List<AgentHistoryMessage> history = List.of(
+                new AgentHistoryMessage("user", "上一轮问题"),
+                new AgentHistoryMessage("assistant", "上一轮回答"));
+        when(chatPersistenceService.listRecentMessages(1L, "sess-1", 10)).thenReturn(history);
         AgentTraceStep traceStep = new AgentTraceStep(1, "检索", "课件检索", "命中");
         AgentChatResponse agentResponse = new AgentChatResponse("回答", List.of(traceStep), true);
         when(agentClient.chat(any())).thenReturn(agentResponse);
@@ -61,16 +66,19 @@ class ChatServiceImplTest {
         ChatResponseVO result = chatService.send(new ChatRequest(" sess-1 ", 5L, " 极限怎么复习 "), 1L);
 
         assertSame(expected, result);
+        verify(chatPersistenceService).listRecentMessages(1L, "sess-1", 10);
         ArgumentCaptor<AgentChatRequest> captor = ArgumentCaptor.forClass(AgentChatRequest.class);
         verify(agentClient).chat(captor.capture());
         assertEquals(1L, captor.getValue().userId());
         assertEquals("sess-1", captor.getValue().sessionId());
         assertEquals(5L, captor.getValue().coursewareId());
         assertEquals("极限怎么复习", captor.getValue().question());
+        assertEquals(history, captor.getValue().history());
     }
 
     @Test
-    void sendWithoutCoursewareSkipsCoursewareLookup() {
+    void sendWithoutCoursewareSkipsCoursewareLookupAndSendsEmptyHistory() {
+        when(chatPersistenceService.listRecentMessages(1L, "sess-2", 10)).thenReturn(List.of());
         AgentChatResponse agentResponse = new AgentChatResponse("回答", List.of(), true);
         when(agentClient.chat(any())).thenReturn(agentResponse);
         when(chatPersistenceService.saveExchange(1L, "sess-2", null, "问题", agentResponse))
@@ -79,7 +87,21 @@ class ChatServiceImplTest {
         chatService.send(new ChatRequest("sess-2", null, "问题"), 1L);
 
         verifyNoInteractions(coursewareMapper);
-        verify(agentClient).chat(any());
+        ArgumentCaptor<AgentChatRequest> captor = ArgumentCaptor.forClass(AgentChatRequest.class);
+        verify(agentClient).chat(captor.capture());
+        assertEquals(List.of(), captor.getValue().history());
+    }
+
+    @Test
+    void sendRejectsOtherUsersSessionBeforeCallingAgent() {
+        when(chatPersistenceService.listRecentMessages(1L, "sess-other", 10))
+                .thenThrow(new BizException(ErrorCode.NOT_FOUND, "会话不存在或无权访问"));
+
+        BizException exception = assertThrows(BizException.class,
+                () -> chatService.send(new ChatRequest("sess-other", null, "问题"), 1L));
+
+        assertEquals(ErrorCode.NOT_FOUND, exception.getErrorCode());
+        verifyNoInteractions(agentClient, coursewareMapper);
     }
 
     @Test

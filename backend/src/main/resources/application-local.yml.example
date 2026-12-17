@@ -11,6 +11,9 @@ app:
   agent:
     base-url: http://localhost:8000
     timeout-seconds: 120
+  internal:
+    # 与 agent/.env 的 INTERNAL_API_TOKEN 保持一致；为空时仅允许本机回环访问
+    token: ""
   jwt:
     # 至少 32 个字节，可用随机密码生成器生成。
     secret: replace-with-a-random-jwt-secret-at-least-32-bytes

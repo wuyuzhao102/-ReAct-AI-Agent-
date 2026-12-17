@@ -9,7 +9,9 @@ import com.coursemate.chat.mapper.MessageMapper;
 import com.coursemate.chat.vo.ChatResponseVO;
 import com.coursemate.common.exception.BizException;
 import com.coursemate.common.exception.ErrorCode;
+import com.coursemate.integration.agent.AgentArchiveDraft;
 import com.coursemate.integration.agent.AgentChatResponse;
+import com.coursemate.integration.agent.AgentHistoryMessage;
 import com.coursemate.integration.agent.AgentTraceStep;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +24,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -91,18 +95,30 @@ class ChatPersistenceServiceImplTest {
     }
 
     @Test
-    void existingSessionReusesConversationAndArchivesNote() {
+    void existingSessionReusesConversationAndArchivesDraftWithRealId() {
         Conversation existing = conversation(128L, 1L, "sess-1");
         when(conversationMapper.selectBySessionId("sess-1")).thenReturn(existing);
+        when(noteMapper.insert(any(Note.class))).thenAnswer(invocation -> {
+            Note note = invocation.getArgument(0);
+            note.setId(47L);
+            return 1;
+        });
+        String pending = "已提交归档请求：笔记《极限复习提纲》，等待业务层保存。";
         List<AgentTraceStep> trace = List.of(
                 new AgentTraceStep(1, "先检索", "课件检索", "命中原文"),
-                new AgentTraceStep(2, "归档", "笔记归档", "已归档：笔记 #7《极限复习提纲》"));
-        AgentChatResponse response = new AgentChatResponse("## 笔记正文", trace, true);
+                new AgentTraceStep(2, "归档", "笔记归档", pending));
+        String answer = "## 笔记正文\n\n> " + pending;
+        AgentChatResponse response = new AgentChatResponse(
+                answer, trace, true, new AgentArchiveDraft("极限复习提纲", "## 笔记正文"));
 
         ChatResponseVO result = service.saveExchange(1L, "sess-1", 5L, "问题", response);
 
         assertEquals(128L, result.conversationId());
         assertEquals("sess-1", result.sessionId());
+        assertEquals(47L, result.archiveNoteId());
+        assertTrue(result.answer().contains("已归档：笔记 #47《极限复习提纲》"));
+        assertFalse(result.answer().contains(pending));
+        assertEquals("已归档：笔记 #47《极限复习提纲》", result.trace().get(1).observation());
         verify(conversationMapper, never()).insert(any(Conversation.class));
         verify(messageMapper, times(2)).insert(any(Message.class));
 
@@ -114,6 +130,43 @@ class ChatPersistenceServiceImplTest {
         assertEquals("极限复习提纲", note.getTitle());
         assertEquals("## 笔记正文", note.getContent());
         assertEquals(0, note.getDeleted());
+    }
+
+    @Test
+    void failedNoteWriteIsExplicitInTraceAndAnswer() {
+        Conversation existing = conversation(128L, 1L, "sess-1");
+        when(conversationMapper.selectBySessionId("sess-1")).thenReturn(existing);
+        when(noteMapper.insert(any(Note.class))).thenThrow(new IllegalStateException("db down"));
+        String pending = "已提交归档请求：笔记《失败笔记》，等待业务层保存。";
+        List<AgentTraceStep> trace = List.of(
+                new AgentTraceStep(1, "归档", "笔记归档", pending));
+        AgentChatResponse response = new AgentChatResponse(
+                "> " + pending, trace, true, new AgentArchiveDraft("失败笔记", "笔记内容"));
+
+        ChatResponseVO result = service.saveExchange(1L, "sess-1", 5L, "问题", response);
+
+        assertNull(result.archiveNoteId());
+        assertTrue(result.trace().get(0).observation().startsWith("归档失败："));
+        assertTrue(result.answer().contains("归档失败："));
+        assertFalse(result.trace().get(0).observation().contains("已归档"));
+        verify(messageMapper, times(2)).insert(any(Message.class));
+    }
+
+    @Test
+    void legacyFakeArchiveWithoutDraftIsCorrectedToFailure() {
+        when(conversationMapper.selectBySessionId("sess-1")).thenReturn(conversation(128L, 1L, "sess-1"));
+        String fake = "已归档：笔记 #1《假笔记》";
+        List<AgentTraceStep> trace = List.of(
+                new AgentTraceStep(1, "归档", "笔记归档", fake));
+        AgentChatResponse response = new AgentChatResponse("> " + fake, trace, true);
+
+        ChatResponseVO result = service.saveExchange(1L, "sess-1", 5L, "问题", response);
+
+        assertNull(result.archiveNoteId());
+        assertTrue(result.trace().get(0).observation().startsWith("归档失败："));
+        assertTrue(result.answer().contains("归档失败："));
+        verifyNoInteractions(noteMapper);
+        verify(messageMapper, times(2)).insert(any(Message.class));
     }
 
     @Test
@@ -154,6 +207,65 @@ class ChatPersistenceServiceImplTest {
 
         assertEquals(ErrorCode.NOT_FOUND, exception.getErrorCode());
         verifyNoInteractions(messageMapper, noteMapper);
+    }
+
+    @Test
+    void listRecentMessagesReturnsChronologicalHistoryWithLimit() {
+        when(conversationMapper.selectBySessionId("sess-1")).thenReturn(conversation(128L, 1L, "sess-1"));
+        Message newest = message(4L, "assistant", "上一轮回答");
+        Message older = message(3L, "user", "上一轮问题");
+        when(messageMapper.selectRecentByConversationId(128L, 10)).thenReturn(List.of(newest, older));
+
+        List<AgentHistoryMessage> history = service.listRecentMessages(1L, "sess-1", 10);
+
+        assertEquals(List.of(
+                new AgentHistoryMessage("user", "上一轮问题"),
+                new AgentHistoryMessage("assistant", "上一轮回答")
+        ), history);
+        verify(messageMapper).selectRecentByConversationId(128L, 10);
+    }
+
+    @Test
+    void listRecentMessagesRejectsOtherUsersSession() {
+        when(conversationMapper.selectBySessionId("sess-1")).thenReturn(conversation(128L, 2L, "sess-1"));
+
+        BizException exception = assertThrows(BizException.class,
+                () -> service.listRecentMessages(1L, "sess-1", 10));
+
+        assertEquals(ErrorCode.NOT_FOUND, exception.getErrorCode());
+        verifyNoInteractions(messageMapper);
+    }
+
+    @Test
+    void listRecentMessagesReturnsEmptyForNewUuidSession() {
+        when(conversationMapper.selectBySessionId("new-session-uuid")).thenReturn(null);
+
+        List<AgentHistoryMessage> history = service.listRecentMessages(1L, "new-session-uuid", 10);
+
+        assertTrue(history.isEmpty());
+        verify(conversationMapper, never()).insert(any(Conversation.class));
+        verifyNoInteractions(messageMapper);
+    }
+
+    @Test
+    void listRecentMessagesResolvesNumericHistoryId() {
+        when(conversationMapper.selectBySessionId("128")).thenReturn(null);
+        when(conversationMapper.selectById(128L)).thenReturn(conversation(128L, 1L, "sess-1"));
+        when(messageMapper.selectRecentByConversationId(128L, 6))
+                .thenReturn(List.of(message(2L, "assistant", "回答")));
+
+        List<AgentHistoryMessage> history = service.listRecentMessages(1L, "128", 6);
+
+        assertEquals(List.of(new AgentHistoryMessage("assistant", "回答")), history);
+        verify(messageMapper).selectRecentByConversationId(128L, 6);
+    }
+
+    private static Message message(Long id, String role, String content) {
+        Message message = new Message();
+        message.setId(id);
+        message.setRole(role);
+        message.setContent(content);
+        return message;
     }
 
     private static Conversation conversation(Long id, Long userId, String sessionId) {

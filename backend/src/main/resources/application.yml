@@ -41,6 +41,8 @@ app:
   agent:
     base-url: ${AGENT_BASE_URL:http://localhost:8000}
     timeout-seconds: ${AGENT_TIMEOUT_SECONDS:120}
+  internal:
+    token: ${INTERNAL_API_TOKEN:}
   jwt:
     secret: ${JWT_SECRET:}
     expire-hours: ${JWT_EXPIRE_HOURS:24}
