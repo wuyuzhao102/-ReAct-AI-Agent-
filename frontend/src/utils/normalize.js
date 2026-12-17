@@ -44,6 +44,7 @@ export function normalizeSession(raw = {}) {
   return {
     ...raw,
     id: raw.id,
+    sessionId: raw.sessionId || raw.session_id || (raw.id !== null && raw.id !== undefined ? String(raw.id) : null),
     title: raw.title || raw.summary || '未命名对话',
     createdAt: raw.createdAt || raw.created_at || null,
     coursewareId: raw.coursewareId ?? raw.courseware_id ?? null,
