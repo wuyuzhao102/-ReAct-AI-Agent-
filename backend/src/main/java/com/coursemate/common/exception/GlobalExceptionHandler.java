@@ -31,7 +31,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BizException.class)
     public ApiResponse<Void> handleBizException(BizException exception) {
-        return ApiResponse.fail(exception.getErrorCode());
+        return ApiResponse.fail(exception.getErrorCode().getCode(), exception.getMessage());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

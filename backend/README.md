@@ -1,6 +1,6 @@
 # ☕ backend · 业务服务模块（Spring Boot）
 
-> **负责人**：黄博成 ｜ **工作分支**：`feature/backend` ｜ **状态**：🚧 基础骨架已搭建，业务模块待开发
+> **负责人**：黄博成 ｜ **工作分支**：`feature/backend` ｜ **状态**：🚧 基础骨架与用户模块已完成
 
 ## 技术栈
 
@@ -12,17 +12,17 @@
 | 接口文档 | SpringDoc OpenAPI（Swagger UI） |
 | 调用 Python | Spring Boot HTTP 客户端，后续在 `chat` 模块接入 |
 
-## 当前骨架范围
+## 当前已完成
 
 - Maven 工程、启动类、`application.yml` 与本地配置示例。
 - 统一响应体、分页结构与错误码；全局异常处理。
 - JWT 签发/校验、安全过滤器、无状态 Security 配置、BCrypt 密码编码器。
 - 当前用户上下文、资源归属校验、分页参数规整。
 - MyBatis-Plus 分页与全表更新/删除拦截、CORS、OpenAPI 基础配置。
-- `user`、`courseware`、`chat`、`archive` 四个业务包占位。
-- 8 张业务表建表脚本与 17 个单元测试。
+- 用户模块：注册、登录、修改密码、获取当前用户。
+- 8 张业务表建表脚本与 35 个单元测试。
 
-尚未实现的业务接口包括注册、登录、课件上传、对话转发与档案查询，后续按小功能逐个补齐。
+课件上传、对话转发与学习档案尚未实现，后续按小功能逐个补齐。
 
 ## 目录结构
 
@@ -37,7 +37,7 @@ backend/
     │   ├── CoursemateApplication.java
     │   ├── common/             # 响应、异常、上下文、安全工具、健康检查
     │   ├── config/             # Security、JWT、MyBatis-Plus、OpenAPI
-    │   ├── user/               # 用户模块（待实现）
+    │   ├── user/               # 用户模块：注册、登录、改密、当前用户
     │   ├── courseware/         # 课件模块（待实现）
     │   ├── chat/               # 对话网关（待实现）
     │   └── archive/            # 学习档案（待实现）
@@ -63,15 +63,19 @@ mvn spring-boot:run
 
 `JWT_SECRET` 至少 32 个字节；骨架在未配置时会生成本次进程临时密钥并在日志中提醒，重启后旧令牌失效。真实密钥不要提交到仓库。
 
-## 当前可访问接口
+## 接口清单
 
-| 方法 | 路径 | 说明 |
-| :--- | :--- | :--- |
-| GET | `/api/health` | 服务状态、服务标识与版本，免鉴权 |
-| GET | `/swagger-ui.html` | Swagger UI，免鉴权 |
-| GET | `/v3/api-docs` | OpenAPI JSON，免鉴权 |
+| 方法 | 路径 | 鉴权 | 说明 |
+| :--- | :--- | :--- | :--- |
+| POST | `/api/auth/register` | 公开 | 注册：`username`、`password`、`displayName`，返回 userId |
+| POST | `/api/auth/login` | 公开 | 登录：返回 `token`、`displayName`、`userId`、`username` |
+| POST | `/api/auth/password` | JWT | 修改密码：`oldPassword`、`newPassword` |
+| GET | `/api/auth/me` | JWT | 当前用户：`id`、`username`、`displayName` |
+| GET | `/api/health` | 公开 | 服务状态、服务标识与版本 |
+| GET | `/swagger-ui.html` | 公开 | Swagger UI |
+| GET | `/v3/api-docs` | 公开 | OpenAPI JSON |
 
-除注册、登录占位路径与上述公开路径外，其余请求默认需要 `Authorization: Bearer <token>`。
+除注册、登录与上述公开路径外，其余请求默认需要 `Authorization: Bearer <token>`。
 
 ## 验证方式
 
@@ -81,19 +85,15 @@ mvn spring-boot:run
 curl.exe http://localhost:8080/api/health
 ```
 
-健康检查应返回统一结构：
-
-```json
-{"code":0,"message":"ok","data":{"status":"ok","service":"coursemate-backend","version":"0.1.0"}}
-```
+当前 35 个单元测试全部通过；用户模块另外在临时 MySQL 实例上完成注册、重复注册、登录、错误密码、修改密码、令牌校验与当前用户等 25 项联调检查。
 
 ## 数据库
 
-建表脚本在 `sql/schema.sql`，按详细设计 v3 第八章创建 `coursemate` 库与 8 张业务表。该脚本已在本机临时 MySQL 实例执行校验；项目目标版本仍为 MySQL 8.0。
+建表脚本在 `sql/schema.sql`，按详细设计 v3 第八章创建 `coursemate` 库与 8 张业务表。本机联调使用临时 MySQL 5.7 实例执行；项目目标版本为 MySQL 8.0，部署前需在 8.0 环境复验建表与接口。
 
 ## 下一步
 
-按「注册 → 登录 → 修改密码 → 获取当前用户」顺序实现用户模块，每完成一个小功能即补测试并运行验证。
+按「上传课件 → 课件列表 → 课件详情 → 删除课件」顺序实现课件管理模块，每完成一个小功能即补测试并运行验证。
 
 ## 开发前必读
 
