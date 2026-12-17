@@ -12,6 +12,7 @@ import com.coursemate.chat.vo.ChatResponseVO;
 import com.coursemate.common.exception.BizException;
 import com.coursemate.common.exception.ErrorCode;
 import com.coursemate.integration.agent.AgentChatResponse;
+import com.coursemate.integration.agent.AgentHistoryMessage;
 import com.coursemate.integration.agent.AgentTraceStep;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,6 +23,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Matcher;
@@ -86,6 +89,50 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
                 ? conversation.getSessionId()
                 : String.valueOf(conversation.getId());
         return new ChatResponseVO(answer, trace, agentResponse.finished(), conversation.getId(), responseSessionId);
+    }
+
+    @Override
+    public List<AgentHistoryMessage> listRecentMessages(Long userId, String sessionId, int limit) {
+        if (userId == null) {
+            throw new BizException(ErrorCode.UNAUTHORIZED);
+        }
+        String normalizedSessionId = sessionId == null ? "" : sessionId.trim();
+        if (normalizedSessionId.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+
+        Conversation conversation = findConversationForHistory(userId, normalizedSessionId);
+        if (conversation == null || conversation.getId() == null) {
+            return List.of();
+        }
+        List<Message> recent = messageMapper.selectRecentByConversationId(conversation.getId(), limit);
+        if (recent == null || recent.isEmpty()) {
+            return List.of();
+        }
+        List<Message> chronological = new ArrayList<>(recent);
+        Collections.reverse(chronological);
+        return chronological.stream()
+                .map(message -> new AgentHistoryMessage(message.getRole(), message.getContent()))
+                .toList();
+    }
+
+    private Conversation findConversationForHistory(Long userId, String sessionId) {
+        Conversation existing = conversationMapper.selectBySessionId(sessionId);
+        if (existing != null) {
+            checkOwner(existing, userId);
+            return existing;
+        }
+        Long numericId = parseNumericId(sessionId);
+        if (numericId == null) {
+            // 新的 UUID 会话尚未创建，第一条消息没有可携带的历史。
+            return null;
+        }
+        Conversation historical = conversationMapper.selectById(numericId);
+        if (historical == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "会话不存在或无权访问");
+        }
+        checkOwner(historical, userId);
+        return historical;
     }
 
     private Conversation resolveConversation(Long userId, String sessionId, Long coursewareId, String question) {

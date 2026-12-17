@@ -10,6 +10,7 @@ import com.coursemate.chat.vo.ChatResponseVO;
 import com.coursemate.common.exception.BizException;
 import com.coursemate.common.exception.ErrorCode;
 import com.coursemate.integration.agent.AgentChatResponse;
+import com.coursemate.integration.agent.AgentHistoryMessage;
 import com.coursemate.integration.agent.AgentTraceStep;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -154,6 +155,65 @@ class ChatPersistenceServiceImplTest {
 
         assertEquals(ErrorCode.NOT_FOUND, exception.getErrorCode());
         verifyNoInteractions(messageMapper, noteMapper);
+    }
+
+    @Test
+    void listRecentMessagesReturnsChronologicalHistoryWithLimit() {
+        when(conversationMapper.selectBySessionId("sess-1")).thenReturn(conversation(128L, 1L, "sess-1"));
+        Message newest = message(4L, "assistant", "上一轮回答");
+        Message older = message(3L, "user", "上一轮问题");
+        when(messageMapper.selectRecentByConversationId(128L, 10)).thenReturn(List.of(newest, older));
+
+        List<AgentHistoryMessage> history = service.listRecentMessages(1L, "sess-1", 10);
+
+        assertEquals(List.of(
+                new AgentHistoryMessage("user", "上一轮问题"),
+                new AgentHistoryMessage("assistant", "上一轮回答")
+        ), history);
+        verify(messageMapper).selectRecentByConversationId(128L, 10);
+    }
+
+    @Test
+    void listRecentMessagesRejectsOtherUsersSession() {
+        when(conversationMapper.selectBySessionId("sess-1")).thenReturn(conversation(128L, 2L, "sess-1"));
+
+        BizException exception = assertThrows(BizException.class,
+                () -> service.listRecentMessages(1L, "sess-1", 10));
+
+        assertEquals(ErrorCode.NOT_FOUND, exception.getErrorCode());
+        verifyNoInteractions(messageMapper);
+    }
+
+    @Test
+    void listRecentMessagesReturnsEmptyForNewUuidSession() {
+        when(conversationMapper.selectBySessionId("new-session-uuid")).thenReturn(null);
+
+        List<AgentHistoryMessage> history = service.listRecentMessages(1L, "new-session-uuid", 10);
+
+        assertTrue(history.isEmpty());
+        verify(conversationMapper, never()).insert(any(Conversation.class));
+        verifyNoInteractions(messageMapper);
+    }
+
+    @Test
+    void listRecentMessagesResolvesNumericHistoryId() {
+        when(conversationMapper.selectBySessionId("128")).thenReturn(null);
+        when(conversationMapper.selectById(128L)).thenReturn(conversation(128L, 1L, "sess-1"));
+        when(messageMapper.selectRecentByConversationId(128L, 6))
+                .thenReturn(List.of(message(2L, "assistant", "回答")));
+
+        List<AgentHistoryMessage> history = service.listRecentMessages(1L, "128", 6);
+
+        assertEquals(List.of(new AgentHistoryMessage("assistant", "回答")), history);
+        verify(messageMapper).selectRecentByConversationId(128L, 6);
+    }
+
+    private static Message message(Long id, String role, String content) {
+        Message message = new Message();
+        message.setId(id);
+        message.setRole(role);
+        message.setContent(content);
+        return message;
     }
 
     private static Conversation conversation(Long id, Long userId, String sessionId) {

@@ -36,7 +36,16 @@ class AgentClientTest {
         server.expect(requestTo("http://agent.test/agent/chat"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(content().json("""
-                        {"userId":1,"sessionId":"sess-1","coursewareId":2,"question":"极限怎么复习"}
+                        {
+                          "userId":1,
+                          "sessionId":"sess-1",
+                          "coursewareId":2,
+                          "question":"极限怎么复习",
+                          "history":[
+                            {"role":"user","content":"上一轮问题"},
+                            {"role":"assistant","content":"上一轮回答"}
+                          ]
+                        }
                         """, true))
                 .andRespond(withSuccess("""
                         {
@@ -48,8 +57,11 @@ class AgentClientTest {
                         }
                         """, MediaType.APPLICATION_JSON));
 
-        AgentChatResponse response = agentClient.chat(
-                new AgentChatRequest(1L, "sess-1", 2L, "极限怎么复习"));
+        AgentChatResponse response = agentClient.chat(new AgentChatRequest(
+                1L, "sess-1", 2L, "极限怎么复习",
+                java.util.List.of(
+                        new AgentHistoryMessage("user", "上一轮问题"),
+                        new AgentHistoryMessage("assistant", "上一轮回答"))));
 
         assertEquals("## 回答", response.answer());
         assertTrue(response.finished());
