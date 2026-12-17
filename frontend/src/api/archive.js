@@ -23,3 +23,7 @@ export function getSession(id) {
 export function listWrongQuestions(params = {}) {
   return http.get('/api/archive/wrong-questions', { params })
 }
+
+export function createWrongQuestion(data) {
+  return http.post('/api/archive/wrong-questions', data)
+}

@@ -48,6 +48,15 @@
           <span class="tab-badge">{{ counts[tab.key] ?? '—' }}</span>
         </button>
         <span class="tab-spacer" />
+        <el-button
+          v-if="activeTab === 'wrong'"
+          type="primary"
+          size="small"
+          :icon="Plus"
+          @click="openWrongDialog"
+        >
+          录入错题
+        </el-button>
         <span v-if="filtersActive" class="filter-note">
           已应用筛选
           <button type="button" class="clear-filter" @click="clearFilters">清除</button>
@@ -79,6 +88,15 @@
             <el-icon><FolderOpened /></el-icon>
             <span class="empty-title">{{ filtersActive ? '没有符合条件的条目' : emptyCopy.title }}</span>
             <span class="empty-desc">{{ filtersActive ? '调整筛选条件后再试试。' : emptyCopy.desc }}</span>
+            <el-button
+              v-if="activeTab === 'wrong' && !filtersActive"
+              type="primary"
+              plain
+              size="small"
+              @click="openWrongDialog"
+            >
+              录入第一道错题
+            </el-button>
           </div>
 
           <div v-else class="list-scroll">
@@ -258,6 +276,58 @@
         </section>
       </div>
     </div>
+
+    <el-dialog v-model="wrongDialogVisible" title="录入错题" width="580px" :close-on-click-modal="false">
+      <el-form label-position="top" class="wrong-form">
+        <el-form-item label="题目" required>
+          <el-input
+            v-model="wrongForm.question"
+            type="textarea"
+            :rows="3"
+            resize="none"
+            :maxlength="WRONG_QUESTION_LIMITS.question"
+            show-word-limit
+            placeholder="题目内容，支持 Markdown 与 LaTeX 公式"
+          />
+        </el-form-item>
+        <el-form-item label="参考答案">
+          <el-input
+            v-model="wrongForm.answer"
+            type="textarea"
+            :rows="2"
+            resize="none"
+            :maxlength="WRONG_QUESTION_LIMITS.answer"
+            show-word-limit
+            placeholder="正确答案（选填）"
+          />
+        </el-form-item>
+        <el-form-item label="解析">
+          <el-input
+            v-model="wrongForm.analysis"
+            type="textarea"
+            :rows="3"
+            resize="none"
+            :maxlength="WRONG_QUESTION_LIMITS.analysis"
+            show-word-limit
+            placeholder="解题思路与易错点（选填）"
+          />
+        </el-form-item>
+        <el-form-item label="关联课件（选填）">
+          <el-select v-model="wrongForm.coursewareId" clearable placeholder="全部课件" class="wrong-course-select">
+            <el-option
+              v-for="cw in coursewareOptions"
+              :key="cw.id"
+              :label="cw.fileName"
+              :value="cw.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="wrongDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="wrongSaving" @click="submitWrongQuestion">保存错题</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -265,11 +335,12 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search } from '@element-plus/icons-vue'
+import { Plus, Search } from '@element-plus/icons-vue'
 import MarkdownPanel from '../components/MarkdownPanel.vue'
 import TracePanel from '../components/TracePanel.vue'
 import StatusTag from '../components/StatusTag.vue'
 import {
+  createWrongQuestion,
   deleteNote,
   getNote,
   getSession,
@@ -278,6 +349,7 @@ import {
   listWrongQuestions,
 } from '../api/archive'
 import { listCourseware } from '../api/courseware'
+import { buildWrongQuestionPayload, WRONG_QUESTION_LIMITS } from '../utils/wrong-question'
 import { showError } from '../api/http'
 import { useChatStore } from '../stores/chat'
 import { PAGE_SIZE } from '../utils/constants'
@@ -325,6 +397,15 @@ const filters = reactive({
 let listRequestSeq = 0
 let detailRequestSeq = 0
 let filterTimer = null
+
+const wrongDialogVisible = ref(false)
+const wrongSaving = ref(false)
+const wrongForm = reactive({
+  question: '',
+  answer: '',
+  analysis: '',
+  coursewareId: '',
+})
 
 const currentTab = computed(() => tabs.find((tab) => tab.key === activeTab.value) || tabs[0])
 
@@ -517,6 +598,41 @@ function switchTab(tabKey) {
   total.value = counts[tabKey] ?? 0
   loadList()
   router.replace({ name: 'archive', query: { tab: tabKey } })
+}
+
+function openWrongDialog() {
+  wrongForm.question = ''
+  wrongForm.answer = ''
+  wrongForm.analysis = ''
+  wrongForm.coursewareId = ''
+  wrongDialogVisible.value = true
+}
+
+async function submitWrongQuestion() {
+  let payload
+  try {
+    payload = buildWrongQuestionPayload(wrongForm)
+  } catch (error) {
+    ElMessage.warning(error.message)
+    return
+  }
+  wrongSaving.value = true
+  try {
+    await createWrongQuestion(payload)
+    ElMessage.success('错题已录入')
+    wrongDialogVisible.value = false
+    page.value = 1
+    if (activeTab.value === 'wrong') {
+      await loadList()
+      counts.wrong = total.value
+    } else {
+      counts.wrong = (counts.wrong ?? 0) + 1
+    }
+  } catch (error) {
+    showError(error, '错题保存失败，请稍后重试')
+  } finally {
+    wrongSaving.value = false
+  }
 }
 
 function handlePageChange(nextPage) {
@@ -1183,5 +1299,9 @@ onMounted(async () => {
 .empty-block.small {
   padding: 32px 16px;
   gap: 8px;
+}
+
+.wrong-course-select {
+  width: 100%;
 }
 </style>

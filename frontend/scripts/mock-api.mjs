@@ -401,6 +401,26 @@ export async function handle(req, res) {
     return ok(res, { list: state.wrongQuestions, total: state.wrongQuestions.length, page: 1, size: 10 })
   }
 
+  if (method === 'POST' && path === '/api/archive/wrong-questions') {
+    const body = JSON.parse((await parseBody(req)).toString('utf8') || '{}')
+    const question = String(body.question || '').trim()
+    if (!question) return json(res, 400, { code: 1007, message: '请填写题目内容', data: null })
+    const courseware = state.coursewares.find((c) => String(c.id) === String(body.coursewareId))
+    const item = {
+      id: state.wrongQuestions.reduce((max, q) => Math.max(max, Number(q.id) || 0), 0) + 1,
+      userId: 1,
+      coursewareId: courseware?.id ?? null,
+      coursewareName: courseware?.fileName || '',
+      question,
+      answer: String(body.answer || '').trim(),
+      analysis: String(body.analysis || '').trim(),
+      conversationId: null,
+      createdAt: new Date().toISOString(),
+    }
+    state.wrongQuestions.unshift(item)
+    return ok(res, item)
+  }
+
   json(res, 404, { code: 404, message: `未实现的接口：${method} ${path}`, data: null })
 }
 
