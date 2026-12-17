@@ -108,6 +108,7 @@ export const state = {
   sessions: [
     {
       id: 128,
+      sessionId: 'sess-128',
       userId: 1,
       coursewareId: 1,
       coursewareName: '高等数学（上）第一章 极限.pdf',
@@ -133,6 +134,7 @@ export const state = {
     },
     {
       id: 120,
+      sessionId: 'sess-120',
       userId: 1,
       coursewareId: 1,
       coursewareName: '高等数学（上）第一章 极限.pdf',
@@ -257,7 +259,26 @@ export async function handle(req, res) {
   }
 
   if (method === 'GET' && path === '/api/courseware/list') {
-    return ok(res, { list: state.coursewares, total: state.coursewares.length, page: 1, size: 100 })
+    const pageNo = Math.max(1, Number(url.searchParams.get('page') || 1) || 1)
+    const pageSize = Math.max(1, Number(url.searchParams.get('size') || 10) || 10)
+    const keyword = (url.searchParams.get('keyword') || '').trim().toLowerCase()
+    const courseName = (url.searchParams.get('courseName') || '').trim()
+    const statusRaw = url.searchParams.get('parseStatus')
+    const parseStatus = statusRaw === null || statusRaw === '' ? null : Number(statusRaw)
+    let list = state.coursewares.filter((item) => {
+      if (keyword && !item.fileName.toLowerCase().includes(keyword)) return false
+      if (courseName && !(item.courseName || '').includes(courseName)) return false
+      if (parseStatus !== null && Number(item.parseStatus) !== parseStatus) return false
+      return true
+    })
+    list = list.slice().sort((a, b) => {
+      const ta = new Date(a.createdAt).getTime()
+      const tb = new Date(b.createdAt).getTime()
+      return tb - ta || b.id - a.id
+    })
+    const total = list.length
+    const start = (pageNo - 1) * pageSize
+    return ok(res, { list: list.slice(start, start + pageSize), total, page: pageNo, size: pageSize })
   }
 
   const cwMatch = path.match(/^\/api\/courseware\/(\d+)$/)
@@ -338,10 +359,49 @@ export async function handle(req, res) {
       })
     }
     const trace = makeTrace(question, examDate)
-    let noteId = null
-    if (/练习|复习|考|极限|导数|概率/.test(question)) {
-      noteId = 47
-      trace.push({ step: trace.length + 1, thought: '将本次复习资料归档为笔记。', action: '笔记归档', observation: `已归档：笔记 #${noteId}《高数极限复习资料》。` })
+
+    let session = state.sessions.find(
+      (item) => String(item.sessionId || '') === String(body.sessionId) || String(item.id) === String(body.sessionId),
+    )
+    if (!session) {
+      const id = state.sessions.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1
+      const courseware = state.coursewares.find((item) => String(item.id) === String(body.coursewareId))
+      session = {
+        id,
+        sessionId: String(body.sessionId),
+        userId: 1,
+        coursewareId: body.coursewareId ?? null,
+        coursewareName: courseware?.fileName || '',
+        title: question.slice(0, 40),
+        messageCount: 0,
+        createdAt: new Date().toISOString(),
+        messages: [],
+      }
+      state.sessions.unshift(session)
+    }
+    const archivedStep = trace.find((step) => step.action === '笔记归档')
+    let archivedNote = null
+    if (archivedStep) {
+      archivedNote = state.notes.find((note) => String(note.conversationId) === String(session.id))
+      if (!archivedNote) {
+        const id = state.notes.reduce((max, note) => Math.max(max, Number(note.id) || 0), 0) + 1
+        archivedNote = {
+          id,
+          userId: 1,
+          conversationId: session.id,
+          coursewareId: session.coursewareId,
+          coursewareName: session.coursewareName,
+          title: '高数极限复习资料',
+          content: '',
+          sources: ['1.2 两个重要极限', '1.3 洛必达法则'],
+          createdAt: new Date().toISOString(),
+        }
+        state.notes.unshift(archivedNote)
+      }
+    }
+    const noteId = archivedNote?.id ?? null
+    if (archivedStep && archivedNote) {
+      archivedStep.observation = `已归档：笔记 #${archivedNote.id}《${archivedNote.title}》。`
     }
     const answer = [
       `## 关于「${question.slice(0, 40)}」的复习资料`,
@@ -367,7 +427,20 @@ export async function handle(req, res) {
       '',
       '> 当前由**规则引擎**驱动（未接入大模型）。',
     ].join('\n')
-    return ok(res, { answer, trace, finished: true })
+    if (archivedNote) archivedNote.content = answer
+    const now = new Date().toISOString()
+    session.messages.push(
+      { id: session.messages.length + 1, role: 'user', content: question, createdAt: now },
+      { id: session.messages.length + 2, role: 'assistant', content: answer, trace, finished: true, createdAt: now },
+    )
+    session.messageCount = session.messages.length
+    return ok(res, {
+      answer,
+      trace,
+      finished: true,
+      conversationId: session.id,
+      sessionId: session.sessionId || String(session.id),
+    })
   }
 
   if (method === 'GET' && path === '/api/archive/notes') {
@@ -390,9 +463,11 @@ export async function handle(req, res) {
     const list = state.sessions.map(({ messages, ...rest }) => rest)
     return ok(res, { list, total: list.length, page: 1, size: 10 })
   }
-  const sessionMatch = path.match(/^\/api\/archive\/sessions\/(\d+)$/)
+  const sessionMatch = path.match(/^\/api\/archive\/sessions\/([^/]+)$/)
   if (sessionMatch && method === 'GET') {
-    const item = state.sessions.find((s) => String(s.id) === sessionMatch[1])
+    const item = state.sessions.find(
+      (s) => String(s.id) === sessionMatch[1] || String(s.sessionId || '') === sessionMatch[1],
+    )
     if (!item) return json(res, 200, { code: 1006, message: '会话不存在或无权访问', data: null })
     return ok(res, item)
   }

@@ -20,6 +20,7 @@ let redirecting = false
 
 function redirectToLogin() {
   localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem('coursemate_user')
   if (redirecting || window.location.pathname === '/login') return
   redirecting = true
   const redirect = window.location.pathname + window.location.search

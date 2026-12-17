@@ -352,7 +352,7 @@ import { listCourseware } from '../api/courseware'
 import { buildWrongQuestionPayload, WRONG_QUESTION_LIMITS } from '../utils/wrong-question'
 import { showError } from '../api/http'
 import { useChatStore } from '../stores/chat'
-import { PAGE_SIZE } from '../utils/constants'
+import { MAX_PAGE_SIZE, PAGE_SIZE } from '../utils/constants'
 import { formatDateTime, formatRelativeDay, truncate } from '../utils/format'
 import {
   normalizeCourseware,
@@ -389,7 +389,7 @@ const counts = reactive({ notes: null, sessions: null, wrong: null })
 const coursewareOptions = ref([])
 
 const filters = reactive({
-  keyword: '',
+  keyword: typeof route.query.keyword === 'string' ? route.query.keyword : '',
   coursewareId: '',
   dateRange: [],
 })
@@ -685,7 +685,11 @@ function tabBadgeText(item) {
 }
 
 function jumpToGraph(keyword) {
-  router.push({ name: 'graph', query: { keyword } })
+  const query = { keyword }
+  if (detailItem.value?.coursewareId !== null && detailItem.value?.coursewareId !== undefined) {
+    query.coursewareId = detailItem.value.coursewareId
+  }
+  router.push({ name: 'graph', query })
 }
 
 function openOriginalConversation(conversationId) {
@@ -696,8 +700,10 @@ function openOriginalConversation(conversationId) {
   router.push({ name: 'chat', query: { sessionId: String(conversationId) } })
 }
 
+// 历史会话携带后端生成的 sessionId 时优先用它，避免与数字主键混用导致续聊新建会话。
 function continueConversation() {
-  openOriginalConversation(detailItem.value?.id ?? selectedId.value)
+  const target = detailItem.value?.sessionId || detailItem.value?.id || selectedId.value
+  openOriginalConversation(target)
 }
 
 function askAboutWrongQuestion() {
@@ -782,7 +788,7 @@ async function removeCurrentNote() {
 
 async function loadCoursewareOptions() {
   try {
-    const payload = await listCourseware()
+    const payload = await listCourseware({ page: 1, size: MAX_PAGE_SIZE })
     coursewareOptions.value = pickList(payload).map(normalizeCourseware)
   } catch {
     coursewareOptions.value = []

@@ -219,7 +219,7 @@ import StatusTag from '../components/StatusTag.vue'
 import { listKnowledgeNodes } from '../api/graph'
 import { listCourseware } from '../api/courseware'
 import { useChatStore } from '../stores/chat'
-import { MASTERY_META, normalizeMastery, normalizeParseStatus, PARSE_STATUS } from '../utils/constants'
+import { MASTERY_META, MAX_PAGE_SIZE, normalizeMastery, normalizeParseStatus, PARSE_STATUS } from '../utils/constants'
 import { normalizeCourseware, normalizeKnowledgeNode, pickList } from '../utils/normalize'
 import { buildGraphLayout } from '../utils/graph-layout'
 
@@ -400,7 +400,7 @@ function fitToView() {
 async function loadCourseware() {
   coursewareLoading.value = true
   try {
-    const payload = await listCourseware()
+    const payload = await listCourseware({ page: 1, size: MAX_PAGE_SIZE })
     const all = pickList(payload).map((item) => {
       const normalized = normalizeCourseware(item)
       return { ...normalized, parseStatus: normalizeParseStatus(normalized.parseStatus) }

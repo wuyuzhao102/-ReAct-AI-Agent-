@@ -1,6 +1,7 @@
-const QUESTION_MAX = 2000
-const ANSWER_MAX = 3000
-const ANALYSIS_MAX = 5000
+// 与后端 WrongQuestionCreateRequest 的校验上限保持一致，避免前端先于服务端拒绝合法内容。
+const QUESTION_MAX = 5000
+const ANSWER_MAX = 10000
+const ANALYSIS_MAX = 10000
 
 /**
  * 整理错题录入表单为接口载荷，字段名与后端实体保持一致。

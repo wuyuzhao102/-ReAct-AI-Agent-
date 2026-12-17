@@ -210,11 +210,12 @@ import MarkdownPanel from '../components/MarkdownPanel.vue'
 import TracePanel from '../components/TracePanel.vue'
 import { sendChat } from '../api/chat'
 import { getCourseware } from '../api/courseware'
-import { getSession } from '../api/archive'
+import { getSession, listNotes } from '../api/archive'
 import { useUserStore } from '../stores/user'
 import { useChatStore } from '../stores/chat'
 import { formatShortTime } from '../utils/format'
 import { normalizeCourseware, normalizeMessage, pickList } from '../utils/normalize'
+import { buildChatRequest, resolveChatSession } from '../utils/chat'
 
 const MAX_REACT_STEPS = 8
 const THINKING_HINT_DELAY_MS = 8000
@@ -337,11 +338,21 @@ function sourceBadge(message) {
 }
 
 function archivedNoteId(message) {
-  const trace = Array.isArray(message.trace) ? message.trace : []
-  const archive = trace.find((step) => step.action === '笔记归档')
-  if (!archive?.observation) return null
-  const match = String(archive.observation).match(/笔记\s*#?(\d+)/)
-  return match ? Number(match[1]) : null
+  // 只信任业务库回查到的笔记编号；智能体观察里的编号来自其内存存储，可能与业务库不一致。
+  return message.archivedNoteId ?? null
+}
+
+async function resolveArchivedNoteId(conversationId) {
+  if (conversationId === null || conversationId === undefined) return null
+  try {
+    const payload = await listNotes({ page: 1, size: 5 })
+    const matched = pickList(payload).find(
+      (note) => String(note.conversationId ?? note.conversation_id ?? '') === String(conversationId),
+    )
+    return matched?.id ?? null
+  } catch {
+    return null
+  }
 }
 
 function abortReason(message) {
@@ -443,19 +454,17 @@ async function sendMessage(text) {
 
   const requestId = ++activeRequestId
   try {
-    const payload = {
+    const payload = buildChatRequest({
       sessionId,
       question,
-    }
-    if (userStore.userId !== null && userStore.userId !== undefined) {
-      payload.userId = userStore.userId
-    }
-    if (chatStore.activeCourseware?.id !== undefined && chatStore.activeCourseware?.id !== null) {
-      payload.coursewareId = chatStore.activeCourseware.id
-    }
+      coursewareId: chatStore.activeCourseware?.id,
+    })
 
     const data = await sendChat(payload)
     if (requestId !== activeRequestId) return
+
+    const resolvedSessionId = resolveChatSession(data, sessionId)
+    if (resolvedSessionId) chatStore.useSession(resolvedSessionId)
 
     const answer = typeof data === 'string' ? data : data?.answer ?? data?.content ?? ''
     const trace = Array.isArray(data?.trace) ? data.trace : []
@@ -467,9 +476,15 @@ async function sendMessage(text) {
     assistantMessage.decisionMode = data?.decisionMode || data?.decision_mode || ''
     assistantMessage.pending = false
     assistantMessage.createdAt = data?.createdAt || new Date().toISOString()
+
+    if (trace.some((step) => step.action === '笔记归档') && data?.conversationId != null) {
+      const resolvedNoteId = await resolveArchivedNoteId(data.conversationId)
+      if (resolvedNoteId != null) assistantMessage.archivedNoteId = resolvedNoteId
+    }
   } catch (error) {
     if (requestId !== activeRequestId) return
-    messages.value = messages.value.filter((m) => m.id !== assistantMessage.id)
+    // 发送失败时连同本轮用户气泡一起撤下，输入框保留原文，避免重试时重复出现两条提问。
+    messages.value = messages.value.filter((m) => m.id !== assistantMessage.id && m.id !== userMessage.id)
     requestError.value = {
       message: error?.message || '消息发送失败，请检查网络后重试。',
       question,
@@ -554,13 +569,17 @@ async function loadSessionFromRoute() {
         thinkingHint: false,
       }
     })
-    chatStore.useSession(sessionId)
-    if (data?.coursewareId && !chatStore.activeCourseware) {
-      chatStore.setActiveCourseware({
-        id: data.coursewareId,
-        fileName: data.coursewareName || `课件 #${data.coursewareId}`,
-        courseName: data.courseName || '',
-      })
+    chatStore.useSession(data?.sessionId || data?.session_id || sessionId)
+    if (!route.query.coursewareId) {
+      chatStore.setActiveCourseware(
+        data?.coursewareId
+          ? {
+              id: data.coursewareId,
+              fileName: data.coursewareName || `课件 #${data.coursewareId}`,
+              courseName: data.courseName || '',
+            }
+          : null,
+      )
     }
     scrollToBottom()
   } catch (error) {
@@ -588,6 +607,15 @@ watch(
   () => route.query.coursewareId,
   () => {
     loadActiveCoursewareFromRoute()
+  },
+)
+
+watch(
+  () => route.query.sessionId,
+  (next, previous) => {
+    if (next && next !== previous) {
+      loadSessionFromRoute()
+    }
   },
 )
 
