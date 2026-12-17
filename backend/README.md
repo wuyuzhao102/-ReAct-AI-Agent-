@@ -18,10 +18,12 @@
 - 课件：上传校验与落盘（`uploads/{userId}/UUID.ext`）、分页列表与筛选、详情、逻辑删除、原件下载。
 - 解析：上传事务提交后异步入队调用 `/agent/parse`，回写状态后在事务内写入 `t_courseware_text` 段落，并按 `sections` 生成“课件根节点 → 小节节点”知识点树。
 - 对话网关：校验 JWT、课件与历史会话归属，读取当前用户会话最近 10 条消息作为 `history` 转发 `/agent/chat`，同一事务保存用户消息、助手消息、`trace_json` 与归档笔记。
+- 归档写入：Java 是笔记唯一写入方；智能体只回传归档草稿和“等待业务层保存”的观察，Java 写入 `t_note` 后把真实笔记编号回填 trace 与回答，失败时明确写“归档失败”。
+- 索引恢复：提供内部只读接口 `/api/internal/agent/courseware-index`，把 `t_courseware_text` 段落交给智能体在重启后重建内存索引；支持内部令牌，本机回环可免令牌。
 - 学习档案：笔记列表/详情/逻辑删除/筛选、历史会话列表/详情（支持主键、sessionId）、错题列表与手动录入；错题支持显式指定知识点或按题目自动匹配知识点，并沿父链更新 `mastery_level`、`accuracy`。
 - 知识图谱：返回真实 `parentId` 树结构、`section` 来源小节、每个节点及祖先汇总的 `wrongCount`、`questionCount`、`wrongQuestions` 与掌握度；当前只有错题记录，有错题节点为薄弱（1）、正确率 0，未涉及节点为 0。
 - 公共能力：统一响应、错误码、异常处理、分页、当前用户上下文、归属校验、CORS、OpenAPI、MyBatis-Plus 分页与防全表更新插件。
-- 8 张业务表建表脚本与 118 个单元测试。
+- 8 张业务表建表脚本与 126 个单元测试。
 
 ## 目录结构
 
@@ -61,6 +63,7 @@ $env:DB_PASSWORD = "你的数据库密码"
 $env:JWT_SECRET = "至少32个字节的随机密钥"
 $env:AGENT_BASE_URL = "http://localhost:8000"
 $env:UPLOAD_ROOT = "uploads"
+$env:INTERNAL_API_TOKEN = "与 agent/.env 相同的内部令牌"
 mvn spring-boot:run
 ```
 
@@ -88,6 +91,7 @@ mvn spring-boot:run
 | GET | `/api/archive/wrong-questions` | JWT | 错题分页列表与筛选 |
 | POST | `/api/archive/wrong-questions` | JWT | 手动录入错题 |
 | GET | `/api/graph/nodes` | JWT | 知识点节点列表，可带 `coursewareId` |
+| GET | `/api/internal/agent/courseware-index` | 内部 | 智能体只读索引快照，按 `userId` 返回已解析段落 |
 | GET | `/api/health` | 公开 | 健康检查 |
 | GET | `/swagger-ui.html` | 公开 | Swagger UI |
 | GET | `/v3/api-docs` | 公开 | OpenAPI JSON |
@@ -102,7 +106,7 @@ mvn spring-boot:run
 curl.exe http://localhost:8080/api/health
 ```
 
-当前 118 个单元测试全部通过。另使用临时 MySQL 实例与智能体 HTTP 桩完成 66 项全链路检查，覆盖注册登录、上传与异步解析、段落落库、知识点树、错题自动关联与掌握度统计、对话与两轮消息及历史上下文、归档笔记、会话详情、错题筛选、日期筛选、逻辑删除、跨用户隔离及鉴权错误码。
+当前 126 个单元测试全部通过。临时 MySQL + 智能体桩完成 71 项后端链路检查；另用真实 FastAPI 智能体完成 20 项联合检查，覆盖上传解析、段落落库、归档真实编号回填以及“重启智能体后从业务层恢复索引并继续检索”。
 
 ## 数据库
 
@@ -115,7 +119,7 @@ curl.exe http://localhost:8080/api/health
 
 ## 后续联调
 
-- 与真实 Python 智能体服务联调 `/agent/parse`、`/agent/chat`（当前后端已按契约实现并完成桩测试）。
+- 真实 FastAPI 智能体已完成 `/agent/parse`、`/agent/chat`、索引恢复与归档回填联调。
 - 在 MySQL 8.0 环境复验 DDL 与全部接口。
 - 前后端走查与最终验收。
 

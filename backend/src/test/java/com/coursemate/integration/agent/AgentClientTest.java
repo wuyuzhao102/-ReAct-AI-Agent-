@@ -53,7 +53,8 @@ class AgentClientTest {
                           "trace": [
                             {"step":1,"thought":"先检索","action":"课件检索","observation":"命中原文"}
                           ],
-                          "finished": true
+                          "finished": true,
+                          "archive": {"title":"极限复习提纲","content":"## 笔记正文"}
                         }
                         """, MediaType.APPLICATION_JSON));
 
@@ -67,6 +68,8 @@ class AgentClientTest {
         assertTrue(response.finished());
         assertEquals(1, response.trace().size());
         assertEquals("课件检索", response.trace().get(0).action());
+        assertEquals("极限复习提纲", response.archive().title());
+        assertEquals("## 笔记正文", response.archive().content());
         server.verify();
     }
 

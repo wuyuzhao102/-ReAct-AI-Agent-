@@ -1,6 +1,5 @@
 package com.coursemate.chat.service.impl;
 
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.coursemate.archive.entity.Note;
 import com.coursemate.archive.mapper.NoteMapper;
 import com.coursemate.chat.entity.Conversation;
@@ -11,6 +10,7 @@ import com.coursemate.chat.service.ChatPersistenceService;
 import com.coursemate.chat.vo.ChatResponseVO;
 import com.coursemate.common.exception.BizException;
 import com.coursemate.common.exception.ErrorCode;
+import com.coursemate.integration.agent.AgentArchiveDraft;
 import com.coursemate.integration.agent.AgentChatResponse;
 import com.coursemate.integration.agent.AgentHistoryMessage;
 import com.coursemate.integration.agent.AgentTraceStep;
@@ -27,18 +27,18 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * 对话落库实现：创建或复用会话，保存用户/助手消息，并在智能体执行笔记归档时同步写入档案表。
+ * 对话落库实现：创建或复用会话，保存用户/助手消息，并作为唯一写入方落库归档笔记。
+ *
+ * <p>智能体只提交归档草稿并返回“等待业务层保存”的观察；本类写入 t_note 后再把真实笔记编号
+ * 回填到 trace 与回答中。保存失败时显式写“归档失败”，不声称成功。</p>
  */
 @Service
 public class ChatPersistenceServiceImpl implements ChatPersistenceService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatPersistenceServiceImpl.class);
     private static final int MAX_TITLE_LENGTH = 128;
-    private static final Pattern NOTE_TITLE_PATTERN = Pattern.compile("《([^》]{1,128})》");
     private static final String ARCHIVE_ACTION = "笔记归档";
 
     private final ConversationMapper conversationMapper;
@@ -64,8 +64,9 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
                                        String question,
                                        AgentChatResponse agentResponse) {
         Conversation conversation = resolveConversation(userId, sessionId, coursewareId, question);
-        List<AgentTraceStep> trace = agentResponse.trace();
-        String answer = agentResponse.answer() == null ? "" : agentResponse.answer();
+        ArchiveOutcome archiveOutcome = applyArchiveDraft(userId, conversation, agentResponse);
+        String answer = archiveOutcome.answer();
+        List<AgentTraceStep> trace = archiveOutcome.trace();
         LocalDateTime now = LocalDateTime.now();
 
         Message userMessage = new Message();
@@ -83,12 +84,11 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
         assistantMessage.setCreatedAt(now);
         messageMapper.insert(assistantMessage);
 
-        saveArchivedNote(userId, conversation, question, answer, trace);
-
         String responseSessionId = conversation.getSessionId() != null && !conversation.getSessionId().isBlank()
                 ? conversation.getSessionId()
                 : String.valueOf(conversation.getId());
-        return new ChatResponseVO(answer, trace, agentResponse.finished(), conversation.getId(), responseSessionId);
+        return new ChatResponseVO(answer, trace, agentResponse.finished(), conversation.getId(),
+                responseSessionId, archiveOutcome.noteId());
     }
 
     @Override
@@ -156,7 +156,7 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
         created.setSessionId(sessionId);
         created.setUserId(userId);
         created.setCoursewareId(coursewareId);
-        created.setTitle(trimTitle(question));
+        created.setTitle(trimTitle(question, "未命名对话"));
         created.setCreatedAt(LocalDateTime.now());
         try {
             conversationMapper.insert(created);
@@ -170,6 +170,112 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
             checkOwner(concurrent, userId);
             return concurrent;
         }
+    }
+
+    private ArchiveOutcome applyArchiveDraft(Long userId, Conversation conversation, AgentChatResponse agentResponse) {
+        List<AgentTraceStep> trace = new ArrayList<>(agentResponse.trace());
+        String answer = agentResponse.answer() == null ? "" : agentResponse.answer();
+        AgentArchiveDraft draft = agentResponse.archive();
+
+        if (draft == null) {
+            return correctUnownedFakeArchive(trace, answer);
+        }
+
+        String title = trimTitle(draft.title(), "未命名笔记");
+        String content = draft.content() == null ? "" : draft.content().trim();
+        if (content.isEmpty()) {
+            return patchArchiveTrace(trace, answer, title, null, "笔记内容为空");
+        }
+
+        try {
+            Note note = new Note();
+            note.setUserId(userId);
+            note.setConversationId(conversation.getId());
+            note.setTitle(title);
+            note.setContent(content);
+            note.setCreatedAt(LocalDateTime.now());
+            note.setDeleted(0);
+            noteMapper.insert(note);
+            return patchArchiveTrace(trace, answer, title, note.getId(), null);
+        } catch (RuntimeException exception) {
+            // 捕获写入异常后本事务仍可继续提交消息，但 trace 必须明确记录归档失败。
+            log.error("保存归档笔记失败，conversationId={}", conversation.getId(), exception);
+            return patchArchiveTrace(trace, answer, title, null, "笔记保存失败，请稍后重试");
+        }
+    }
+
+    private ArchiveOutcome patchArchiveTrace(List<AgentTraceStep> trace,
+                                             String answer,
+                                             String title,
+                                             Long noteId,
+                                             String failureReason) {
+        String observation = noteId != null
+                ? "已归档：笔记 #" + noteId + "《" + title + "》"
+                : "归档失败：" + failureReason + "，笔记未保存。";
+        List<AgentTraceStep> patched = new ArrayList<>(trace);
+        String oldObservation = null;
+        int index = findArchiveStep(patched);
+        if (index >= 0) {
+            AgentTraceStep step = patched.get(index);
+            oldObservation = step.observation();
+            patched.set(index, new AgentTraceStep(step.step(), step.thought(), step.action(), observation));
+        } else {
+            patched.add(new AgentTraceStep(patched.size() + 1, "业务层保存笔记", ARCHIVE_ACTION, observation));
+        }
+        return new ArchiveOutcome(patched, replaceObservation(answer, oldObservation, observation), noteId);
+    }
+
+    /**
+     * 兼容旧版智能体：没有收到归档草稿却声称“已归档”的观察必须改成明确的失败。
+     */
+    private ArchiveOutcome correctUnownedFakeArchive(List<AgentTraceStep> trace, String answer) {
+        List<AgentTraceStep> patched = new ArrayList<>();
+        String patchedAnswer = answer;
+        for (AgentTraceStep step : trace) {
+            String observation = step.observation();
+            if (ARCHIVE_ACTION.equals(step.action()) && isFakeSuccess(observation)) {
+                String failure = "归档失败：未收到业务层可保存的归档内容，笔记未保存。";
+                patched.add(new AgentTraceStep(step.step(), step.thought(), step.action(), failure));
+                patchedAnswer = replaceObservation(patchedAnswer, observation, failure);
+            } else {
+                patched.add(step);
+            }
+        }
+        return new ArchiveOutcome(patched, patchedAnswer, null);
+    }
+
+    private static int findArchiveStep(List<AgentTraceStep> trace) {
+        int fallback = -1;
+        for (int i = 0; i < trace.size(); i++) {
+            AgentTraceStep step = trace.get(i);
+            if (!ARCHIVE_ACTION.equals(step.action())) {
+                continue;
+            }
+            String observation = step.observation() == null ? "" : step.observation();
+            if (observation.contains("等待业务层") || observation.contains("待业务层")) {
+                return i;
+            }
+            if (fallback < 0 && !observation.contains("已提交过")) {
+                fallback = i;
+            }
+        }
+        return fallback;
+    }
+
+    private static boolean isFakeSuccess(String observation) {
+        if (observation == null) {
+            return false;
+        }
+        String normalized = observation.trim();
+        return normalized.startsWith("已归档") || normalized.contains("已归档：笔记");
+    }
+
+    private static String replaceObservation(String answer, String oldObservation, String newObservation) {
+        if (answer == null || oldObservation == null || oldObservation.isBlank()
+                || oldObservation.equals(newObservation)) {
+            return answer;
+        }
+        return answer.replace(oldObservation, newObservation);
     }
 
     private static void checkOwner(Conversation conversation, Long userId) {
@@ -189,47 +295,10 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
         }
     }
 
-    private void saveArchivedNote(Long userId,
-                                  Conversation conversation,
-                                  String question,
-                                  String answer,
-                                  List<AgentTraceStep> trace) {
-        AgentTraceStep archiveStep = trace.stream()
-                .filter(step -> ARCHIVE_ACTION.equals(step.action()))
-                .findFirst()
-                .orElse(null);
-        if (archiveStep == null) {
-            return;
-        }
-        String content = answer.isBlank() ? safeText(archiveStep.observation()) : answer;
-        if (content.isBlank()) {
-            return;
-        }
-
-        Note note = new Note();
-        note.setUserId(userId);
-        note.setConversationId(conversation.getId());
-        note.setTitle(extractNoteTitle(archiveStep.observation(), question));
-        note.setContent(content);
-        note.setCreatedAt(LocalDateTime.now());
-        note.setDeleted(0);
-        noteMapper.insert(note);
-    }
-
-    private static String extractNoteTitle(String observation, String question) {
-        if (observation != null) {
-            Matcher matcher = NOTE_TITLE_PATTERN.matcher(observation);
-            if (matcher.find()) {
-                return trimTitle(matcher.group(1));
-            }
-        }
-        return trimTitle("复习资料：" + question);
-    }
-
-    private static String trimTitle(String raw) {
-        String normalized = raw == null ? "未命名对话" : raw.replaceAll("\\s+", " ").trim();
+    private static String trimTitle(String raw, String fallback) {
+        String normalized = raw == null ? "" : raw.replaceAll("\\s+", " ").trim();
         if (normalized.isEmpty()) {
-            normalized = "未命名对话";
+            normalized = fallback;
         }
         return normalized.length() <= MAX_TITLE_LENGTH ? normalized : normalized.substring(0, MAX_TITLE_LENGTH);
     }
@@ -243,7 +312,6 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
         }
     }
 
-    private static String safeText(String value) {
-        return value == null ? "" : value.trim();
+    private record ArchiveOutcome(List<AgentTraceStep> trace, String answer, Long noteId) {
     }
 }
