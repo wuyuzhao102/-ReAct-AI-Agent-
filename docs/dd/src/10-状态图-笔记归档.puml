@@ -1,0 +1,33 @@
+@startuml 10-状态图-笔记归档
+title 笔记归档生命周期 · 状态图
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 11
+
+[*] --> 未归档 : 对话进行中
+
+未归档 --> 归档请求 : ReAct 循环调用笔记归档工具
+归档请求 --> 校验中 : 提交 title 与 content
+
+校验中 --> 归档失败 : content 为空
+归档失败 --> 未归档 : 提示「内容为空，未归档」，循环继续
+
+校验中 --> 已归档 : content 非空
+已归档 --> 可查看 : 写入 t_note（绑定 userId）
+可查看 --> 可溯源 : 关联 conversation_id
+
+可溯源 --> 已删除 : 学生删除笔记
+已删除 --> [*] : 逻辑删除，列表不再显示
+
+可溯源 --> 已导出 : 导出 Markdown
+已导出 --> 可溯源 : 导出完成
+
+note right of 已归档
+  归档瞬间生成笔记编号，
+  返回给 ReAct 循环作为 Observation
+end note
+
+note right of 可溯源
+  详情页展示四项溯源信息：
+  笔记编号 / 时间 / 来源课件 / 来源会话
+end note
+@enduml

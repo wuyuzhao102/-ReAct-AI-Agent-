@@ -1,0 +1,69 @@
+@startuml 08-模块依赖关系图
+title 模块依赖关系图（四层单向依赖）
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 12
+skinparam componentStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 55
+skinparam ArrowThickness 1.6
+skinparam ArrowColor #5B7FA6
+
+' 用 package 包裹并显式指定 rank，避免节点被拉出分组
+package "第 1 层 · 表现层" <<Frame>> {
+  together {
+    component "M1\n用户界面模块" as M1
+    component "M2\n渲染与交互组件" as M2
+  }
+}
+
+package "第 2 层 · 业务层" <<Frame>> {
+  together {
+    component "M3\n用户管理模块" as M3
+    component "M4\n课件管理模块" as M4
+    component "M5\n对话网关模块" as M5
+    component "M6\n学习档案模块" as M6
+  }
+}
+
+package "第 3 层 · 智能体层" <<Frame>> {
+  together {
+    component "M7\nReAct 循环模块" as M7
+    component "M8\n工具集模块" as M8
+    component "M9\n课件解析模块" as M9
+  }
+}
+
+package "第 4 层 · 数据层" <<Frame>> {
+  together {
+    database "M10\n数据存储" as M10
+    folder "M11\n文件存储" as M11
+    cloud "M12\n大模型服务" as M12
+  }
+}
+
+M1 --> M3
+M1 --> M4
+M1 --> M5
+M1 --> M6
+M2 ..> M1 : 渲染
+
+M3 --> M10
+M4 --> M10
+M4 --> M11
+M4 --> M9
+M5 --> M7
+M5 --> M10
+M6 --> M10
+
+M7 --> M8
+M7 --> M12
+M8 --> M10
+M9 --> M10
+M9 --> M11
+
+note right of M10
+  M10 是唯一汇聚点：
+  被 6 个模块共同依赖，
+  变更影响面最大
+end note
+@enduml

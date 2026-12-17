@@ -1,0 +1,11 @@
+# 复制为 application-local.yml 后填写本机配置；该文件已被 .gitignore 忽略。
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/coursemate?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    password: your-database-password
+
+app:
+  jwt:
+    # 至少 32 个字节，可用随机密码生成器生成。
+    secret: replace-with-a-random-jwt-secret-at-least-32-bytes

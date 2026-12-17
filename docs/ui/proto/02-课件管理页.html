@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>CourseMate · 课件管理</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 20px; }
+  .stat { padding: 18px 20px; }
+  .stat-label { font-size: 12px; color: var(--text-light); margin-bottom: 6px; }
+  .stat-value { font-size: 26px; font-weight: 700; line-height: 1; }
+  .stat-value small { font-size: 13px; font-weight: 600; color: var(--text-light); margin-left: 3px; }
+  .stat-foot { font-size: 11.5px; margin-top: 8px; color: var(--text-light); }
+
+  .dropzone {
+    border: 1.6px dashed #b9c8e0; border-radius: 12px;
+    padding: 30px; text-align: center; background: #fafcff;
+    margin-bottom: 20px; transition: all .18s;
+  }
+  .dropzone:hover { border-color: var(--primary); background: #f5f9ff; }
+  .dz-icon { font-size: 30px; margin-bottom: 8px; }
+  .dz-title { font-size: 14px; font-weight: 600; margin-bottom: 5px; }
+  .dz-sub { font-size: 12px; color: var(--text-light); margin-bottom: 14px; }
+
+  .toolbar { display: flex; align-items: center; gap: 10px; padding: 14px 20px;
+             border-bottom: 1px solid var(--border); }
+  .search-box { position: relative; width: 260px; }
+  .search-box .input { padding-left: 32px; }
+  .search-ico { position: absolute; left: 11px; top: 50%; transform: translateY(-50%);
+                font-size: 12px; color: var(--text-light); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; font-weight: 600; color: var(--text-light);
+       padding: 11px 20px; background: #fafbfd; border-bottom: 1px solid var(--border); }
+  td { padding: 14px 20px; border-bottom: 1px solid #f2f5f9; font-size: 13px; vertical-align: middle; }
+  tbody tr:hover { background: #fafcff; }
+  .file-cell { display: flex; align-items: center; gap: 11px; }
+  .file-ico { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center;
+              font-size: 11px; font-weight: 700; flex-shrink: 0; }
+  .ico-pdf { background: #fdeaea; color: var(--danger); }
+  .ico-doc { background: #eaf1ff; color: var(--primary); }
+  .file-name { font-weight: 600; font-size: 13px; }
+  .file-meta { font-size: 11.5px; color: var(--text-light); }
+  .row-actions { display: flex; gap: 6px; }
+
+  .progress { width: 84px; height: 4px; border-radius: 3px; background: #eef1f6;
+              overflow: hidden; margin-top: 5px; }
+  .progress i { display: block; height: 100%; border-radius: 3px;
+                background: linear-gradient(90deg, var(--primary), #6d9bff); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="assets/layout.js"></script>
+<script>
+document.getElementById("app").innerHTML = `
+${renderSidebar("courseware")}
+<div class="main">
+  <div class="topbar">
+    <div>
+      <div class="page-title">课件管理</div>
+      <div class="page-desc">上传课程讲义，系统自动解析文字并建立检索索引</div>
+    </div>
+    <div class="topbar-right">
+      <span class="tag tag-blue">共 5 份课件</span>
+      <button class="btn btn-ghost btn-sm">🔄 刷新状态</button>
+    </div>
+  </div>
+
+  <div class="content">
+    <div class="stat-row">
+      <div class="card stat">
+        <div class="stat-label">课件总数</div>
+        <div class="stat-value">5<small>份</small></div>
+        <div class="stat-foot">覆盖 3 门课程</div>
+      </div>
+      <div class="card stat">
+        <div class="stat-label">已解析完成</div>
+        <div class="stat-value" style="color:var(--success)">4<small>份</small></div>
+        <div class="stat-foot">可参与检索</div>
+      </div>
+      <div class="card stat">
+        <div class="stat-label">解析中</div>
+        <div class="stat-value" style="color:var(--warning)">1<small>份</small></div>
+        <div class="stat-foot">预计 10 秒内完成</div>
+      </div>
+      <div class="card stat">
+        <div class="stat-label">累计提问</div>
+        <div class="stat-value">37<small>次</small></div>
+        <div class="stat-foot">本周 12 次</div>
+      </div>
+    </div>
+
+    <div class="dropzone">
+      <div class="dz-icon">📤</div>
+      <div class="dz-title">拖拽文件到此处，或点击选择</div>
+      <div class="dz-sub">支持 PDF / Word（.pdf .doc .docx），单文件不超过 10MB</div>
+      <button class="btn btn-primary btn-sm">选择文件</button>
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <div class="search-box">
+          <span class="search-ico">🔍</span>
+          <input class="input" placeholder="搜索课件名称">
+        </div>
+        <select class="input" style="width:130px">
+          <option>全部课程</option>
+          <option>高等数学</option>
+          <option>概率论</option>
+        </select>
+        <select class="input" style="width:130px">
+          <option>全部状态</option>
+          <option>已完成</option>
+          <option>解析中</option>
+          <option>失败</option>
+        </select>
+        <div style="margin-left:auto" class="muted">按上传时间倒序</div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width:36%">课件名称</th>
+            <th>所属课程</th>
+            <th>大小</th>
+            <th>解析状态</th>
+            <th>上传时间</th>
+            <th style="width:120px">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <div class="file-cell">
+                <div class="file-ico ico-pdf">PDF</div>
+                <div>
+                  <div class="file-name">高等数学（上）第一章 极限.pdf</div>
+                  <div class="file-meta">4,218 字 · 已建立索引</div>
+                </div>
+              </div>
+            </td>
+            <td>高等数学</td>
+            <td class="mono">2.4 MB</td>
+            <td><span class="tag tag-green">✓ 已完成</span></td>
+            <td class="muted">11-28 14:20</td>
+            <td>
+              <div class="row-actions">
+                <button class="btn btn-ghost btn-sm">查看</button>
+                <button class="btn btn-ghost btn-sm" style="color:var(--danger)">删除</button>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <div class="file-cell">
+                <div class="file-ico ico-pdf">PDF</div>
+                <div>
+                  <div class="file-name">高等数学（上）第三章 导数与微分.pdf</div>
+                  <div class="file-meta">6,102 字 · 已建立索引</div>
+                </div>
+              </div>
+            </td>
+            <td>高等数学</td>
+            <td class="mono">3.1 MB</td>
+            <td><span class="tag tag-green">✓ 已完成</span></td>
+            <td class="muted">11-28 14:22</td>
+            <td>
+              <div class="row-actions">
+                <button class="btn btn-ghost btn-sm">查看</button>
+                <button class="btn btn-ghost btn-sm" style="color:var(--danger)">删除</button>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <div class="file-cell">
+                <div class="file-ico ico-doc">DOC</div>
+                <div>
+                  <div class="file-name">概率论与数理统计 复习提纲.docx</div>
+                  <div class="file-meta">2,875 字 · 已建立索引</div>
+                </div>
+              </div>
+            </td>
+            <td>概率论</td>
+            <td class="mono">860 KB</td>
+            <td><span class="tag tag-green">✓ 已完成</span></td>
+            <td class="muted">11-27 09:15</td>
+            <td>
+              <div class="row-actions">
+                <button class="btn btn-ghost btn-sm">查看</button>
+                <button class="btn btn-ghost btn-sm" style="color:var(--danger)">删除</button>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <div class="file-cell">
+                <div class="file-ico ico-pdf">PDF</div>
+                <div>
+                  <div class="file-name">马克思主义基本原理 第三讲.pdf</div>
+                  <div class="file-meta">正在提取文本…</div>
+                  <div class="progress"><i style="width:62%"></i></div>
+                </div>
+              </div>
+            </td>
+            <td>马原</td>
+            <td class="mono">5.7 MB</td>
+            <td><span class="tag tag-amber">◔ 解析中 62%</span></td>
+            <td class="muted">11-28 14:31</td>
+            <td>
+              <div class="row-actions">
+                <button class="btn btn-ghost btn-sm" disabled style="opacity:.5">查看</button>
+                <button class="btn btn-ghost btn-sm" style="color:var(--danger)">删除</button>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <div class="file-cell">
+                <div class="file-ico ico-pdf" style="background:#eef1f6;color:var(--text-light)">PDF</div>
+                <div>
+                  <div class="file-name">线性代数 扫描版讲义.pdf</div>
+                  <div class="file-meta" style="color:var(--danger)">未提取到文字（疑似扫描件）</div>
+                </div>
+              </div>
+            </td>
+            <td>线性代数</td>
+            <td class="mono">8.2 MB</td>
+            <td><span class="tag tag-red">✕ 解析失败</span></td>
+            <td class="muted">11-26 16:40</td>
+            <td>
+              <div class="row-actions">
+                <button class="btn btn-ghost btn-sm">查看原因</button>
+                <button class="btn btn-ghost btn-sm" style="color:var(--danger)">删除</button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>`;
+</script>
+</body>
+</html>

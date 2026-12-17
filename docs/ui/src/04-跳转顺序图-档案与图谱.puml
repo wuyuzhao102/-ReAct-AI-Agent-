@@ -1,0 +1,57 @@
+@startuml 04-跳转顺序图-档案与图谱
+title 界面跳转顺序图三：学习档案 → 知识图谱
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 11
+
+actor "学生" as U
+boundary "档案页" as AR
+boundary "知识图谱页" as KG
+control "业务服务" as BE
+
+== 进入学习档案 ==
+U -> AR : 点击侧边栏「学习档案」
+AR -> BE : GET /api/archive/notes?page=1
+BE --> AR : {list:[...], total:12}
+AR -> AR : 渲染左侧列表（默认选中第一条）
+AR -> BE : GET /api/archive/notes/{id}
+BE --> AR : 笔记详情（含来源课件、引用段落）
+AR --> U : 右侧渲染详情
+
+== 切换分类 ==
+U -> AR : 点击「历史对话」标签
+AR -> BE : GET /api/archive/sessions
+BE --> AR : 会话列表
+AR --> U : 列表切换为对话记录
+U -> AR : 点击「错题本」标签
+AR -> BE : GET /api/archive/wrong-questions
+BE --> AR : 错题列表
+AR --> U : 列表切换为错题
+
+== 跳转知识图谱 ==
+U -> AR : 点击详情中的知识点标签「两个重要极限」
+AR -> KG : 跳转到知识图谱页（携带 keyword）
+KG -> BE : GET /api/graph?coursewareId=1
+BE --> KG : 节点与边数据
+KG -> KG : 布局计算并渲染画布
+KG -> KG : 高亮匹配 keyword 的节点
+KG --> U : 图谱居中显示该节点
+
+== 图谱交互 ==
+U -> KG : 点击节点「两个重要极限」
+KG -> BE : GET /api/graph/node/{id}
+BE --> KG : 掌握度、关联错题、来源小节
+KG --> U : 右侧详情面板更新
+
+U -> KG : 点击「针对此点提问」
+KG -> KG : 路由到 /chat，预填问题
+KG --> U : 对话页打开，输入框已填「两个重要极限」
+
+U -> KG : 滚轮缩放
+KG -> KG : 按比例调整节点坐标与字号
+KG --> U : 画布缩放，节点保持可读
+
+alt 图谱数据为空（该课件无索引）
+  KG -> KG : 展示空状态插画与引导文案
+  KG --> U : 「该课件暂无知识点，请先完成解析」
+end
+@enduml

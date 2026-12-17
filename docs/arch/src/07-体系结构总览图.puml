@@ -1,0 +1,75 @@
+@startuml 07-体系结构总览图
+title 校园课程学习助手 · 体系结构总览图
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 11
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+skinparam nodesep 30
+skinparam ranksep 45
+skinparam package {
+  BorderColor #37474F
+  BorderThickness 1.5
+}
+
+package "表现层（前端 Vue3）" as L1 #E8F4FD {
+  component "M1 用户界面模块\n登录/课件/对话/档案/图谱" as M1
+  component "M2 渲染与交互组件\nMarkdown/KaTeX/轨迹面板" as M2
+}
+
+package "业务层（Spring Boot）" as L2 #FFF3E0 {
+  component "M3 用户管理模块\n注册/登录/JWT鉴权" as M3
+  component "M4 课件管理模块\n上传/校验/解析触发" as M4
+  component "M5 对话网关模块\n请求编排/转发/落库" as M5
+  component "M6 学习档案模块\n笔记/错题/会话查询" as M6
+}
+
+package "智能体层（Python FastAPI）" as L3 #E8F5E9 {
+  component "M7 ReAct 循环模块\n思考-行动-观察引擎" as M7
+  component "M8 工具集模块\n检索/出题/计划/归档" as M8
+  component "M9 课件解析模块\n文本抽取/清洗/索引" as M9
+}
+
+package "数据层" as L4 #FCE4EC {
+  database "M10 数据存储模块\nMySQL 8 张业务表" as M10
+  folder "M11 文件存储模块\nuploads/ 课件原件" as M11
+  cloud "M12 外部大模型服务\nDeepSeek/通义千问" as M12
+}
+
+' ---------- 层间依赖（实线：调用/使用）----------
+M1 --> M3 : 登录/注册
+M1 --> M4 : 上传/列表
+M1 --> M5 : 发起对话
+M1 --> M6 : 查看档案
+M2 ..> M1 : 被调用渲染
+
+M3 --> M10 : 用户表
+M4 --> M10 : 课件表
+M4 --> M11 : 存储原件
+M4 --> M9 : 触发解析
+M5 --> M7 : HTTP /agent/chat
+M5 --> M10 : 会话/消息表
+M6 --> M10 : 笔记/错题表
+
+M7 --> M8 : 调度工具
+M7 --> M12 : 推理请求
+M8 --> M10 : 只读检索
+M9 --> M10 : 写文本索引
+M9 --> M11 : 读取原件
+
+note bottom of L1
+  表现层只依赖业务层暴露的 /api/**，
+  不直连智能体层，不持有任何密钥
+end note
+
+note bottom of L3
+  智能体层对数据层只读（除 M9 写索引），
+  不改业务表结构，实现与业务解耦
+end note
+
+note right of M7
+  M7 是系统的核心构件：
+  依赖 M8 完成工具调用，
+  依赖 M12 完成推理，
+  向下不感知 M10 的表结构
+end note
+@enduml

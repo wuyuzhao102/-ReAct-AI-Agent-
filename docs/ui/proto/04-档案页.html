@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>CourseMate · 学习档案</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  .arch-tabs { display: flex; gap: 4px; margin-bottom: 18px; }
+  .arch-tab { padding: 9px 20px; border-radius: 9px; font-size: 13.5px; font-weight: 600;
+              color: var(--text-sub); cursor: pointer; }
+  .arch-tab.active { background: #fff; color: var(--primary); box-shadow: var(--shadow-sm); }
+  .arch-tab .cnt { font-size: 11.5px; color: var(--text-light); margin-left: 5px; }
+
+  .layout { display: grid; grid-template-columns: 320px 1fr; gap: 20px; height: calc(100vh - 172px); }
+
+  .list-pane { overflow-y: auto; padding: 10px; }
+  .list-item { padding: 13px 14px; border-radius: 9px; cursor: pointer;
+               border: 1px solid transparent; margin-bottom: 4px; }
+  .list-item:hover { background: #fafcff; }
+  .list-item.active { background: var(--primary-light); border-color: #d3e2ff; }
+  .li-title { font-size: 13px; font-weight: 600; margin-bottom: 5px; line-height: 1.45;
+              display: flex; align-items: center; gap: 6px; }
+  .li-meta { font-size: 11.5px; color: var(--text-light); display: flex; gap: 10px; }
+
+  .detail-pane { overflow-y: auto; }
+  .detail-body { padding: 26px 32px; }
+  .d-title { font-size: 19px; font-weight: 700; margin-bottom: 8px; }
+  .d-meta { display: flex; gap: 16px; font-size: 12px; color: var(--text-light);
+            padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 22px; }
+  .d-meta span { display: flex; align-items: center; gap: 5px; }
+  .d-sec { margin-bottom: 24px; }
+  .d-sec h3 { font-size: 14px; font-weight: 700; margin-bottom: 10px;
+              padding-left: 9px; border-left: 3px solid var(--primary); }
+  .d-sec p { font-size: 13.5px; line-height: 1.9; color: #2c3448; margin-bottom: 8px; }
+  .d-sec ul { margin-left: 18px; font-size: 13.5px; line-height: 1.95; }
+  .src-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
+              background: #f3f6fb; border-radius: 6px; font-size: 11.5px; color: var(--text-sub);
+              margin-right: 7px; margin-bottom: 7px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="assets/layout.js"></script>
+<script>
+document.getElementById("app").innerHTML = `
+${renderSidebar("archive")}
+<div class="main">
+  <div class="topbar">
+    <div>
+      <div class="page-title">学习档案</div>
+      <div class="page-desc">历史对话、AI 笔记与错题，按时间沉淀，考前统一回看</div>
+    </div>
+    <div class="topbar-right">
+      <input class="input" style="width:200px" placeholder="🔍 搜索档案内容">
+      <select class="input" style="width:140px">
+        <option>全部课件</option>
+        <option>高等数学</option>
+        <option>概率论</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="content">
+    <div class="arch-tabs">
+      <div class="arch-tab active">📝 笔记 <span class="cnt">12</span></div>
+      <div class="arch-tab">💬 历史对话 <span class="cnt">37</span></div>
+      <div class="arch-tab">❌ 错题本 <span class="cnt">8</span></div>
+    </div>
+
+    <div class="layout">
+      <div class="card list-pane">
+        <div class="list-item active">
+          <div class="li-title"><span class="tag tag-blue">笔记 #47</span> 高数极限复习资料</div>
+          <div class="li-meta"><span>高数 · 第一章</span><span>今天 14:32</span></div>
+        </div>
+        <div class="list-item">
+          <div class="li-title"><span class="tag tag-green">笔记 #46</span> 导数与微分要点</div>
+          <div class="li-meta"><span>高数 · 第三章</span><span>11-28</span></div>
+        </div>
+        <div class="list-item">
+          <div class="li-title"><span class="tag tag-green">笔记 #45</span> 概率论核心公式</div>
+          <div class="li-meta"><span>概率论 · 全章</span><span>11-27</span></div>
+        </div>
+        <div class="list-item">
+          <div class="li-title"><span class="tag tag-gray">笔记 #44</span> 洛必达法则陷阱汇总</div>
+          <div class="li-meta"><span>高数 · 第一章</span><span>11-26</span></div>
+        </div>
+        <div class="list-item">
+          <div class="li-title"><span class="tag tag-gray">笔记 #43</span> 马原第三讲重点</div>
+          <div class="li-meta"><span>马原</span><span>11-25</span></div>
+        </div>
+      </div>
+
+      <div class="card detail-pane">
+        <div class="detail-body">
+          <div class="d-title">高数极限复习资料</div>
+          <div class="d-meta">
+            <span>🗂️ 笔记 #47</span>
+            <span>📅 2026-12-02 14:32</span>
+            <span>📄 来源：高等数学（上）第一章 极限.pdf</span>
+            <span>💬 来自对话 #128</span>
+          </div>
+
+          <div class="d-sec">
+            <h3>课件依据</h3>
+            <div>
+              <span class="src-chip">📄 1.2 两个重要极限</span>
+              <span class="src-chip">📄 1.3 洛必达法则</span>
+              <span class="src-chip">📄 1.4 等价无穷小替换</span>
+            </div>
+            <p style="margin-top:10px">本题回答严格基于上述课件段落，未使用模型预训练知识。</p>
+          </div>
+
+          <div class="d-sec">
+            <h3>复习提纲</h3>
+            <ul>
+              <li>极限的定义（ε-δ 语言）与几何意义</li>
+              <li>两个重要极限及其变形使用</li>
+              <li>洛必达法则的适用条件与常见陷阱</li>
+              <li>等价无穷小替换：sin x ~ x，tan x ~ x，1−cos x ~ x²/2</li>
+            </ul>
+          </div>
+
+          <div class="d-sec">
+            <h3>配套练习（3 题）</h3>
+            <p><b>第 1 题</b>「两个重要极限」这一节讲了什么？</p>
+            <p class="muted">参考答案：lim(x→0) sin x / x = 1；lim(x→∞) (1 + 1/x)^x = e。</p>
+            <p><b>第 2 题</b>「洛必达法则」的适用条件是什么？</p>
+            <p class="muted">参考答案：0/0 或 ∞/∞ 型未定式，分子分母在去心邻域内可导且分母导数不为零。</p>
+          </div>
+
+          <div class="d-sec">
+            <h3>备考计划</h3>
+            <p>共 24 天：构建知识框架 10 天 → 专题强化 7 天 → 真题模拟 5 天 → 查漏补缺 2 天。</p>
+          </div>
+
+          <div style="display:flex; gap:9px; padding-top:8px; border-top:1px solid var(--border)">
+            <button class="btn btn-primary btn-sm">查看原始对话</button>
+            <button class="btn btn-ghost btn-sm">导出 Markdown</button>
+            <button class="btn btn-ghost btn-sm" style="color:var(--danger)">删除笔记</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>`;
+</script>
+</body>
+</html>
