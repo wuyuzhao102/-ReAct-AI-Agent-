@@ -6,6 +6,11 @@ spring:
     password: your-database-password
 
 app:
+  upload:
+    root: uploads
+  agent:
+    base-url: http://localhost:8000
+    timeout-seconds: 120
   jwt:
     # 至少 32 个字节，可用随机密码生成器生成。
     secret: replace-with-a-random-jwt-secret-at-least-32-bytes

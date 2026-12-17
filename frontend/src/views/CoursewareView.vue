@@ -217,6 +217,17 @@
           </table>
         </div>
 
+        <div v-if="pageTotal > pageSize" class="table-pagination">
+          <el-pagination
+            background
+            layout="prev, pager, next, total"
+            :total="pageTotal"
+            :page-size="pageSize"
+            :current-page="page"
+            @current-change="handlePageChange"
+          />
+        </div>
+
         <div v-if="parseTimeout" class="poll-warning" role="status">
           <el-icon><WarningFilled /></el-icon>
           <span>部分课件解析时间较长，已停止自动刷新，请稍后点击「刷新状态」查看。</span>
@@ -271,19 +282,22 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import StatusTag from '../components/StatusTag.vue'
 import { deleteCourseware, downloadCourseware, getCourseware, listCourseware, uploadCourseware } from '../api/courseware'
 import { showError } from '../api/http'
+import { listSessions } from '../api/archive'
 import { useChatStore } from '../stores/chat'
 import {
   ALLOWED_EXTENSIONS,
   MAX_FILE_SIZE_BYTES,
   MAX_FILE_SIZE_MB,
+  MAX_PAGE_SIZE,
   MAX_POLL_TIMES,
+  PAGE_SIZE,
   PARSE_STATUS,
   PARSE_STATUS_META,
   POLL_INTERVAL_MS,
@@ -316,41 +330,29 @@ const uploadCourseName = ref('')
 
 let pollTimer = null
 let pollCount = 0
+let filterTimer = null
 const parseTimeout = ref(false)
+const page = ref(1)
+const pageSize = PAGE_SIZE
+const pageTotal = ref(0)
+const doneCount = ref(0)
+const parsingCount = ref(0)
+const courseOptions = ref(['全部课程'])
 
-const hasAnyCourseware = computed(() => allRows.value.length > 0)
+const hasAnyCourseware = computed(() => total.value > 0)
+const rows = computed(() => allRows.value)
 
-const courseOptions = computed(() => {
-  const names = new Set()
-  allRows.value.forEach((row) => {
-    if (row.courseName) names.add(row.courseName)
-  })
-  return ['全部课程', ...names]
-})
+const stats = computed(() => ({
+  done: doneCount.value,
+  parsing: parsingCount.value,
+  questions: questionCount.value === null ? '—' : questionCount.value,
+}))
 
-const rows = computed(() => {
-  const keyword = filters.keyword.toLowerCase()
-  return allRows.value.filter((row) => {
-    if (keyword && !row.fileName.toLowerCase().includes(keyword) && !row.courseName.toLowerCase().includes(keyword)) {
-      return false
-    }
-    if (filters.course !== '全部课程' && row.courseName !== filters.course) return false
-    if (filters.status === 'done' && row.parseStatus !== PARSE_STATUS.DONE) return false
-    if (filters.status === 'parsing' && row.parseStatus !== PARSE_STATUS.PARSING) return false
-    if (filters.status === 'failed' && row.parseStatus !== PARSE_STATUS.FAILED) return false
-    return true
-  })
-})
-
-const stats = computed(() => {
-  const done = allRows.value.filter((row) => row.parseStatus === PARSE_STATUS.DONE).length
-  const parsing = allRows.value.filter((row) => row.parseStatus === PARSE_STATUS.PARSING).length
-  return {
-    done,
-    parsing,
-    questions: questionCount.value === null ? '—' : questionCount.value,
-  }
-})
+const STATUS_QUERY = {
+  done: PARSE_STATUS.DONE,
+  parsing: PARSE_STATUS.PARSING,
+  failed: PARSE_STATUS.FAILED,
+}
 
 function statusMeta(row) {
   const status = normalizeParseStatus(row.parseStatus)
@@ -370,21 +372,30 @@ async function fetchList({ silent = false } = {}) {
     loadError.value = ''
   }
   try {
-    const payload = await listCourseware()
-    const rawList = pickList(payload)
-    allRows.value = rawList
+    const params = { page: page.value, size: pageSize }
+    if (filters.keyword) params.keyword = filters.keyword
+    if (filters.course && filters.course !== '全部课程') params.courseName = filters.course
+    if (filters.status !== 'all') params.parseStatus = STATUS_QUERY[filters.status]
+
+    const [pagePayload, allPayload, donePayload, parsingPayload] = await Promise.all([
+      listCourseware(params),
+      listCourseware({ page: 1, size: 1 }),
+      listCourseware({ page: 1, size: 1, parseStatus: PARSE_STATUS.DONE }),
+      listCourseware({ page: 1, size: 1, parseStatus: PARSE_STATUS.PARSING }),
+    ])
+
+    allRows.value = pickList(pagePayload)
       .map(normalizeCourseware)
       .map((item) => ({ ...item, parseStatus: normalizeParseStatus(item.parseStatus) }))
-      .sort((a, b) => {
-        const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0
-        const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0
-        return tb - ta
-      })
-    total.value = pickTotal(payload, allRows.value.length)
-    if (payload && typeof payload.questionCount === 'number') {
-      questionCount.value = payload.questionCount
-    } else if (payload && typeof payload.totalQuestions === 'number') {
-      questionCount.value = payload.totalQuestions
+    pageTotal.value = pickTotal(pagePayload, allRows.value.length)
+    total.value = pickTotal(allPayload, 0)
+    doneCount.value = pickTotal(donePayload, 0)
+    parsingCount.value = pickTotal(parsingPayload, 0)
+
+    if (pagePayload && typeof pagePayload.questionCount === 'number') {
+      questionCount.value = pagePayload.questionCount
+    } else if (pagePayload && typeof pagePayload.totalQuestions === 'number') {
+      questionCount.value = pagePayload.totalQuestions
     }
     schedulePolling()
   } catch (error) {
@@ -394,6 +405,46 @@ async function fetchList({ silent = false } = {}) {
   } finally {
     loading.value = false
   }
+}
+
+async function loadCourseOptions() {
+  try {
+    const payload = await listCourseware({ page: 1, size: MAX_PAGE_SIZE })
+    const names = new Set()
+    pickList(payload).forEach((item) => {
+      const name = normalizeCourseware(item).courseName
+      if (name) names.add(name)
+    })
+    courseOptions.value = ['全部课程', ...names]
+  } catch {
+    // 课程下拉只是辅助筛选，失败时保留上一份选项。
+  }
+}
+
+async function loadQuestionCount() {
+  try {
+    let pageNo = 1
+    let fetched = 0
+    let totalSessions = 0
+    let totalMessages = 0
+    do {
+      const payload = await listSessions({ page: pageNo, size: MAX_PAGE_SIZE })
+      const list = pickList(payload)
+      totalSessions = pickTotal(payload, list.length)
+      fetched += list.length
+      totalMessages += list.reduce((sum, item) => sum + Number(item.messageCount ?? item.message_count ?? 0), 0)
+      pageNo += 1
+      if (!list.length) break
+    } while (fetched < totalSessions && pageNo <= 20)
+    questionCount.value = Math.floor(totalMessages / 2)
+  } catch {
+    questionCount.value = null
+  }
+}
+
+function handlePageChange(nextPage) {
+  page.value = nextPage
+  fetchList()
 }
 
 function refreshAll() {
@@ -411,8 +462,7 @@ function stopPolling() {
 
 function schedulePolling() {
   stopPolling()
-  const hasParsing = allRows.value.some((row) => row.parseStatus === PARSE_STATUS.PARSING)
-  if (!hasParsing) {
+  if (!parsingCount.value) {
     pollCount = 0
     parseTimeout.value = false
     return
@@ -484,7 +534,7 @@ async function uploadFiles(files) {
       uploadCourseName.value = ''
       parseTimeout.value = false
       pollCount = 0
-      await fetchList({ silent: true })
+      await Promise.all([fetchList({ silent: true }), loadCourseOptions()])
     } catch (error) {
       showError(error, '上传失败，请检查文件后重试')
     } finally {
@@ -506,9 +556,11 @@ async function removeRow(row) {
   }
   try {
     await deleteCourseware(row.id)
-    allRows.value = allRows.value.filter((item) => item.id !== row.id)
-    total.value = Math.max(0, total.value - 1)
+    if (allRows.value.length === 1 && page.value > 1) {
+      page.value -= 1
+    }
     ElMessage.success('课件已删除')
+    await Promise.all([fetchList({ silent: true }), loadCourseOptions(), loadQuestionCount()])
   } catch (error) {
     showError(error, '删除失败，请稍后重试')
   }
@@ -558,12 +610,26 @@ function askWithCourseware(row) {
   router.push({ name: 'chat', query: { coursewareId: row.id } })
 }
 
+watch(
+  () => [filters.keyword, filters.course, filters.status],
+  () => {
+    if (filterTimer) clearTimeout(filterTimer)
+    filterTimer = setTimeout(() => {
+      page.value = 1
+      fetchList()
+    }, 300)
+  },
+)
+
 onMounted(() => {
   fetchList()
+  loadCourseOptions()
+  loadQuestionCount()
 })
 
 onBeforeUnmount(() => {
   stopPolling()
+  if (filterTimer) clearTimeout(filterTimer)
 })
 </script>
 
@@ -942,6 +1008,13 @@ onBeforeUnmount(() => {
   to {
     background-position: -200% 0;
   }
+}
+
+.table-pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border-soft);
 }
 
 .poll-warning {

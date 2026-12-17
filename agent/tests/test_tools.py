@@ -29,7 +29,7 @@ lim(x→0) sin x / x = 1；lim(x→∞) (1 + 1/x)^x = e。
 @pytest.fixture(autouse=True)
 def _fresh_store():
     store.clear()
-    store.add_courseware(1, "高等数学 · 极限", DOC)
+    store.add_courseware(1, "高等数学 · 极限", DOC, user_id=1)
     yield
     store.clear()
 

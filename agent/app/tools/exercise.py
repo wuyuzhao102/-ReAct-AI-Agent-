@@ -13,16 +13,12 @@ from __future__ import annotations
 
 import re
 
+from app.parsers.sections import split_sections
 from app.tools.base import tool
 
 # 检索工具返回的"包装行"，出题时要剔除
 _WRAPPER_LINE = re.compile(r"^(【\d+】|找到以下课件原文|回答时请引用)")
 _TITLE_LINE = re.compile(r"^《.*》")
-
-# 小节标题特征：1.2 / 一、 / 第一章 / 第 3 部分
-_HEADING_PREFIX = re.compile(
-    r"^(\d+(\.\d+)*\s*|[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[章节部分讲])"
-)
 
 DIFFICULTY_LABEL = {"easy": "基础", "medium": "中等", "hard": "较难"}
 _ANSWER_MAX = 160
@@ -40,35 +36,6 @@ def _strip_retrieval_wrapper(context: str) -> str:
             continue
         kept.append(stripped)
     return "\n".join(kept)
-
-
-def _is_heading(line: str) -> bool:
-    """短、不带句末标点 → 认为是一节的小标题。"""
-    if len(line) > 24 or line.endswith(("。", "；", "！", "？")):
-        return False
-    return bool(_HEADING_PREFIX.match(line)) or len(line) <= 14
-
-
-def _split_sections(text: str) -> list[tuple[str, str]]:
-    """按小标题切分：[(标题, 正文), ...]。"""
-    sections: list[tuple[str, str]] = []
-    title = ""
-    body: list[str] = []
-
-    for line in text.split("\n"):
-        line = line.strip()
-        if not line:
-            continue
-        if _is_heading(line):
-            if body:
-                sections.append((title or "本节", " ".join(body)))
-            title, body = line, []
-        else:
-            body.append(line)
-    if body:
-        sections.append((title or "本节", " ".join(body)))
-
-    return [(t, b) for t, b in sections if len(b) >= 20]
 
 
 @tool(
@@ -103,7 +70,7 @@ def generate_exercises(context: str, count: int = 3, difficulty: str = "medium")
         count = 3
     level = DIFFICULTY_LABEL.get(str(difficulty), "中等")
 
-    sections = _split_sections(context)
+    sections = split_sections(context)
     if not sections:
         return "课件原文内容过短或缺少小节标题，暂无法生成题目。"
 

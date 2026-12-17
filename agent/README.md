@@ -1,6 +1,6 @@
 # 🐍 agent · Python 智能体模块（ReAct Agent）
 
-> **负责人**：成员 3 ｜ **工作分支**：`feature/agent` ｜ **状态**：🚧 开发中（规则引擎 + 大模型决策器已就绪）
+> **负责人**：成员 3 ｜ **工作分支**：`feature/agent` ｜ **状态**：🚧 开发中（规则 + 大模型双决策器、课件解析已就绪）
 > 🔥 **这是本项目的核心亮点模块**，也是答辩时最容易被追问的部分。
 
 ## 技术栈
@@ -9,7 +9,7 @@
 | :--- | :--- |
 | Web 框架 | FastAPI + Uvicorn |
 | Agent 框架 | LangChain（ReAct Agent） |
-| 文档解析 | PyPDF（PDF）、python-docx（Word） |
+| 文档解析 | PyPDF（PDF）、python-docx（.docx）、olefile（旧版 .doc） |
 | 大模型 | DeepSeek / 通义千问（OpenAI 兼容接口） |
 | 文本检索 | 先用简单关键词 / TF-IDF，后期可升级向量检索 |
 | 配置 | `.env` + python-dotenv |
@@ -54,11 +54,14 @@ agent/
 ├── .env.example                  # ✅ 环境变量示例（真 Key 放本地 .env）
 ├── pytest.ini                    # ✅ 测试配置
 ├── app/
-│   ├── main.py                   # ✅ FastAPI 入口（/、/health、/agent/tools、/agent/chat）
+│   ├── main.py                   # ✅ FastAPI 入口（/、/health、/agent/tools、/agent/chat、/agent/parse）
 │   ├── config.py                 # ✅ 配置（环境变量 / .env）
 │   ├── schemas.py                # ✅ 与 Java 层的数据契约
 │   ├── parsers/
-│   │   └── cleaner.py            # ✅ 课件文本清洗
+│   │   ├── cleaner.py            # ✅ 课件文本清洗
+│   │   ├── extractor.py          # ✅ PDF / Word 文本提取（pypdf / python-docx / olefile）
+│   │   ├── sections.py           # ✅ 小节 / 段落切分（解析与出题共用）
+│   │   └── pipeline.py           # ✅ 解析流程：解析 → 清洗 → 分节 → 写入检索索引
 │   ├── store/
 │   │   └── memory.py             # ✅ 内存数据层（接 MySQL 后替换）
 │   ├── tools/
@@ -78,6 +81,8 @@ agent/
     ├── test_tools.py             # ✅ 四个工具
     ├── test_react_loop.py        # ✅ 循环与安全阀
     ├── test_llm_reasoner.py      # ✅ 大模型决策器（离线 Mock）
+    ├── test_parse.py             # ✅ 课件解析接口（PDF/Word、失败原因、用户隔离）
+    ├── test_sections.py          # ✅ 小节与段落切分
     └── test_cleaner.py           # ✅ 文本清洗
 ```
 
@@ -111,6 +116,56 @@ ChatResponse { answer(Markdown), trace[思考轨迹], finished }
 - 超时：单次模型调用 `LLM_TIMEOUT_SECONDS`（默认 30s），整次对话 `AGENT_TIMEOUT_SECONDS`（默认 120s，到点带已有轨迹中止）。
 
 相关设计思路记录见 [docs/learnharness-notes.md](docs/learnharness-notes.md)（借鉴 LearnHarness，「过程可见 + 错误可纠正」）。
+
+## 课件解析（POST /agent/parse）
+
+上传课件后由 Java 业务层异步调用，把 PDF / Word 提取成可检索文本并写入该用户的索引。
+
+**请求（camelCase，与 Java 一致）**
+
+```json
+{
+  "coursewareId": 101,
+  "userId": 7,
+  "filePath": "7/9f1c...pdf",
+  "fileName": "高等数学.pdf"
+}
+```
+
+- `filePath` 为相对路径时以 `UPLOAD_ROOT`（默认 `uploads`）为基准；也接受绝对路径。相对路径禁止跳出根目录。
+- 支持 `.pdf`（pypdf）、`.docx`（python-docx）与旧版 `.doc`（olefile 解析 Word 97-2003 片段表）；加密文档、损坏文件、Word 95 及更早版本返回可读失败原因。
+
+**响应**（解析失败同样返回 200，用 `parseStatus` 区分）
+
+```json
+{
+  "coursewareId": 101,
+  "parseStatus": 1,
+  "parseMessage": null,
+  "charCount": 2345,
+  "indexed": true,
+  "finished": true,
+  "sections": ["1.1 极限的定义", "1.2 两个重要极限"],
+  "paragraphs": [
+    {"seq": 1, "section": "1.1 极限的定义", "content": "设函数 f(x) 在点 x0 ……"}
+  ]
+}
+```
+
+- `parseStatus`：`1` 已完成 / `2` 解析失败（`parseMessage` 为中文原因，如「未提取到文字（疑似扫描件）」）。
+- `sections`：按出现顺序去重的课件小节标题；`paragraphs`：按小节切好的段落（`seq` 从 1 开始）。
+  业务层可用 `paragraphs` 写入 `t_courseware_text`、用 `sections` 生成 `t_knowledge_node` 子节点（当前后端仅写了根节点）。
+- 解析成功后文本进入内存索引，`课件检索` 工具按 `userId` 隔离，只能检索到本人课件；检索结果的引用行会带上小节名。
+
+**移除索引：`DELETE /agent/courseware/{coursewareId}?userId=7`**
+
+课件被逻辑删除后由 Java 业务层调用，移除内存索引中的课件文本（只能移除本人的），后续检索不再命中。
+
+```json
+{"coursewareId": 130, "removed": true, "finished": true}
+```
+
+`removed=false` 表示索引里本来没有这份课件（或归属不匹配），重复调用是安全的。
 
 
 ## 本地运行（VS Code）

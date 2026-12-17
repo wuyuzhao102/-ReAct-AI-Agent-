@@ -38,11 +38,17 @@ try {
   await shot('02-courseware')
 
   // 筛选 + 查看详情
-  await page.getByPlaceholder('搜索课件名称').fill('极限')
-  await page.waitForTimeout(300)
+  await Promise.all([
+    page.waitForResponse((res) => res.url().includes('/api/courseware/list') && res.url().includes('keyword=')),
+    page.getByPlaceholder('搜索课件名称').fill('极限'),
+  ])
+  await page.waitForTimeout(200)
   const filteredRows = await page.locator('.courseware-table tbody tr').count()
-  await page.getByPlaceholder('搜索课件名称').fill('')
-  await page.waitForTimeout(300)
+  await Promise.all([
+    page.waitForResponse((res) => res.url().includes('/api/courseware/list') && !res.url().includes('keyword=')),
+    page.getByPlaceholder('搜索课件名称').fill(''),
+  ])
+  await page.waitForTimeout(200)
   const rowCount = await page.locator('.courseware-table tbody tr').count()
   await page.locator('.courseware-table tbody tr', { hasText: '已完成' }).first().getByRole('button', { name: '提问' }).click()
   await page.waitForURL('**/chat**', { timeout: 8000 })
