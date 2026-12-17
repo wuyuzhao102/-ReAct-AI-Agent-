@@ -68,7 +68,10 @@ def _search_courseware(
         para = hit.paragraph
         if len(para) > 400:
             para = para[:400] + "…"
-        blocks.append(f"【{i}】《{hit.courseware_title}》· 课件 {hit.courseware_id}\n{para}")
+        where = f" · 小节：{hit.section}" if hit.section else ""
+        blocks.append(
+            f"【{i}】《{hit.courseware_title}》· 课件 {hit.courseware_id}{where}\n{para}"
+        )
 
     return "找到以下课件原文（回答时请引用这里的依据）：\n\n" + "\n\n".join(blocks)
 

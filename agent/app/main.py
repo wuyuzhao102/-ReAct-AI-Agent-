@@ -10,12 +10,13 @@
     GET  /agent/tools   当前可用工具清单（调试用）
     POST /agent/chat    ReAct 对话
     POST /agent/parse   课件解析（PDF / Word 文本提取并写入检索索引）
+    DELETE /agent/courseware/{id}  移除课件索引（课件删除后调用）
 """
 
 import json
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.openapi.utils import get_openapi
 
 from app.config import get_settings
@@ -23,8 +24,15 @@ from app.parsers.pipeline import parse_and_index
 from app.react.agent import ReActAgent
 from app.react.llm_reasoner import LLMReasoner
 from app.react.reasoner import RuleBasedReasoner
-from app.schemas import ChatRequest, ChatResponse, ParseRequest, ParseResponse
-from app.store.memory import boot_demo_data
+from app.schemas import (
+    ChatRequest,
+    ChatResponse,
+    ParseParagraph,
+    ParseRequest,
+    ParseResponse,
+    RemoveCoursewareResponse,
+)
+from app.store.memory import boot_demo_data, store
 from app.tools.box import ToolBox
 
 settings = get_settings()
@@ -42,6 +50,8 @@ settings = get_settings()
     "TraceStep": "思考轨迹",
     "ParseRequest": "解析请求",
     "ParseResponse": "解析响应",
+    "ParseParagraph": "课件段落",
+    "RemoveCoursewareResponse": "移除响应",
     "HTTPValidationError": "参数校验失败",
     "ValidationError": "字段校验失败",
 }
@@ -166,6 +176,11 @@ def parse_courseware(request: ParseRequest) -> ParseResponse:
             char_count=outcome.char_count,
             indexed=True,
             finished=True,
+            sections=outcome.sections,
+            paragraphs=[
+                ParseParagraph(seq=item.seq, section=item.section, content=item.content)
+                for item in outcome.paragraphs
+            ],
         )
     return ParseResponse(
         courseware_id=request.courseware_id,
@@ -174,6 +189,18 @@ def parse_courseware(request: ParseRequest) -> ParseResponse:
         char_count=0,
         indexed=False,
         finished=True,
+    )
+
+
+@app.delete("/agent/courseware/{courseware_id}", response_model=RemoveCoursewareResponse, tags=["智能体"], summary="移除课件索引", description="课件被删除后通知智能体移除其文本索引，确保后续检索不再命中。")
+def remove_courseware(
+    courseware_id: int,
+    user_id: int = Query(alias="userId", gt=0, description="课件所属用户编号"),
+) -> RemoveCoursewareResponse:
+    """课件被逻辑删除后，从内存索引里移除（仅允许移除本人的课件）。"""
+    removed = store.remove_courseware(courseware_id, user_id=user_id)
+    return RemoveCoursewareResponse(
+        courseware_id=courseware_id, removed=removed, finished=True
     )
 
 

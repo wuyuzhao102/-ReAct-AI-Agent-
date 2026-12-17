@@ -69,6 +69,16 @@ class ParseRequest(BaseModel):
     )
 
 
+class ParseParagraph(BaseModel):
+    """解析出的一个段落，对应 t_courseware_text 的一行。"""
+
+    model_config = ConfigDict(title="课件段落")
+
+    seq: int = Field(ge=1, description="段落序号，从 1 开始")
+    section: str | None = Field(default=None, description="所属小节标题，可为空")
+    content: str = Field(description="清洗后的段落正文")
+
+
 class ParseResponse(BaseModel):
     """课件解析结果；parseStatus：1 已完成 / 2 解析失败。"""
 
@@ -82,3 +92,19 @@ class ParseResponse(BaseModel):
     char_count: int = Field(default=0, alias="charCount", description="清洗后的正文字数")
     indexed: bool = Field(default=False, description="是否已写入检索索引")
     finished: bool = Field(default=True, description="本次解析是否结束")
+    sections: list[str] = Field(
+        default_factory=list, description="课件小节标题，按出现顺序去重"
+    )
+    paragraphs: list[ParseParagraph] = Field(
+        default_factory=list, description="按小节切分的段落，便于业务层写入课件文本表与知识点"
+    )
+
+
+class RemoveCoursewareResponse(BaseModel):
+    """移除课件索引的结果。"""
+
+    model_config = ConfigDict(populate_by_name=True, title="移除响应")
+
+    courseware_id: int = Field(alias="coursewareId", description="课件编号")
+    removed: bool = Field(description="是否从索引中移除了该课件（不存在或不属于本人时为空操作）")
+    finished: bool = Field(default=True, description="本次操作是否结束")

@@ -152,6 +152,8 @@ def test_parse_missing_file_returns_readable_failure(upload_dir):
     assert "不存在" in body["parseMessage"]
     assert body["indexed"] is False
     assert body["finished"] is True
+    assert body["sections"] == []
+    assert body["paragraphs"] == []
     assert store.list_courseware(user_id=7) == []
 
 
@@ -255,6 +257,57 @@ def test_reparse_replaces_previous_index(upload_dir):
     assert store.search("积分", user_id=7)
 
 
+def test_parse_returns_sections_and_paragraphs(upload_dir):
+    folder = upload_dir / "7"
+    folder.mkdir()
+    _write_docx(
+        folder / "sections.docx",
+        [
+            "第一章 极限",
+            "1.1 极限的定义",
+            "设函数 f(x) 在点 x0 的某个去心邻域内有定义，当 x 趋近 x0 时函数值趋近常数 A。",
+            "1.2 两个重要极限",
+            "第一个重要极限：lim(x→0) sin x / x = 1。",
+            "第二个重要极限：lim(x→∞) (1 + 1/x)^x = e。",
+        ],
+    )
+
+    resp = client.post(
+        "/agent/parse",
+        json={
+            "coursewareId": 120,
+            "userId": 7,
+            "filePath": "7/sections.docx",
+            "fileName": "高数.docx",
+        },
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["parseStatus"] == 1
+    assert body["sections"] == ["1.1 极限的定义", "1.2 两个重要极限"]
+    assert body["paragraphs"] == [
+        {
+            "seq": 1,
+            "section": "1.1 极限的定义",
+            "content": "设函数 f(x) 在点 x0 的某个去心邻域内有定义，当 x 趋近 x0 时函数值趋近常数 A。",
+        },
+        {
+            "seq": 2,
+            "section": "1.2 两个重要极限",
+            "content": "第一个重要极限：lim(x→0) sin x / x = 1。",
+        },
+        {
+            "seq": 3,
+            "section": "1.2 两个重要极限",
+            "content": "第二个重要极限：lim(x→∞) (1 + 1/x)^x = e。",
+        },
+    ]
+
+    tool = ToolBox(user_id=7, session_id="s").registry.get("课件检索")
+    assert "小节：1.2 两个重要极限" in tool.run(keyword="重要极限")
+
+
 def test_search_tool_is_scoped_to_owner(upload_dir):
     folder = upload_dir / "7"
     folder.mkdir()
@@ -274,3 +327,82 @@ def test_search_tool_is_scoped_to_owner(upload_dir):
 
     assert "重要极限" in owner_tool.run(keyword="重要极限")
     assert "未在课件中找到" in other_tool.run(keyword="重要极限")
+
+
+# ---------------- 删除课件后索引失效 ----------------
+def test_delete_courseware_removes_index_for_owner(upload_dir):
+    folder = upload_dir / "7"
+    folder.mkdir()
+    _write_docx(
+        folder / "limit.docx",
+        ["1.2 两个重要极限", "第一个重要极限：lim(x→0) sin x / x = 1。"],
+    )
+    client.post(
+        "/agent/parse",
+        json={
+            "coursewareId": 130,
+            "userId": 7,
+            "filePath": "7/limit.docx",
+            "fileName": "高数.docx",
+        },
+    )
+
+    other = client.delete("/agent/courseware/130", params={"userId": 8})
+    assert other.status_code == 200
+    assert other.json()["removed"] is False
+    assert store.search("重要极限", user_id=7)
+
+    resp = client.delete("/agent/courseware/130", params={"userId": 7})
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "coursewareId": 130,
+        "removed": True,
+        "finished": True,
+    }
+    assert store.search("重要极限", user_id=7) == []
+
+    again = client.delete("/agent/courseware/130", params={"userId": 7})
+    assert again.json()["removed"] is False
+
+
+# ---------------- 解析排队 ----------------
+def test_parse_requests_are_serialized(tmp_path, monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.parsers import pipeline
+
+    state = {"running": 0, "peak": 0}
+    guard = threading.Lock()
+
+    def fake_extract(path):
+        with guard:
+            state["running"] += 1
+            state["peak"] = max(state["peak"], state["running"])
+        time.sleep(0.1)
+        with guard:
+            state["running"] -= 1
+        return "第一章 极限\n\n1.1 极限的定义\n函数值趋近常数 A，本节内容足够长用于解析测试。"
+
+    monkeypatch.setattr(pipeline, "extract_text", fake_extract)
+    files = []
+    for index in range(2):
+        target = tmp_path / f"{index}.pdf"
+        target.write_bytes(b"x")
+        files.append(target)
+
+    def run(index):
+        return pipeline.parse_and_index(
+            courseware_id=200 + index,
+            file_path=str(files[index]),
+            file_name=f"{index}.pdf",
+            user_id=7,
+            upload_root=str(tmp_path),
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(run, range(2)))
+
+    assert all(result.ok for result in results)
+    assert state["peak"] == 1
