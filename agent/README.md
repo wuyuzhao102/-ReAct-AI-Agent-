@@ -60,7 +60,8 @@ agent/
 │   ├── parsers/
 │   │   ├── cleaner.py            # ✅ 课件文本清洗
 │   │   ├── extractor.py          # ✅ PDF / Word 文本提取（pypdf / python-docx）
-│   │   └── pipeline.py           # ✅ 解析流程：解析 → 清洗 → 写入检索索引
+│   │   ├── sections.py           # ✅ 小节 / 段落切分（解析与出题共用）
+│   │   └── pipeline.py           # ✅ 解析流程：解析 → 清洗 → 分节 → 写入检索索引
 │   ├── store/
 │   │   └── memory.py             # ✅ 内存数据层（接 MySQL 后替换）
 │   ├── tools/
@@ -81,6 +82,7 @@ agent/
     ├── test_react_loop.py        # ✅ 循环与安全阀
     ├── test_llm_reasoner.py      # ✅ 大模型决策器（离线 Mock）
     ├── test_parse.py             # ✅ 课件解析接口（PDF/Word、失败原因、用户隔离）
+    ├── test_sections.py          # ✅ 小节与段落切分
     └── test_cleaner.py           # ✅ 文本清洗
 ```
 
@@ -142,12 +144,28 @@ ChatResponse { answer(Markdown), trace[思考轨迹], finished }
   "parseMessage": null,
   "charCount": 2345,
   "indexed": true,
-  "finished": true
+  "finished": true,
+  "sections": ["1.1 极限的定义", "1.2 两个重要极限"],
+  "paragraphs": [
+    {"seq": 1, "section": "1.1 极限的定义", "content": "设函数 f(x) 在点 x0 ……"}
+  ]
 }
 ```
 
-`parseStatus`：`1` 已完成 / `2` 解析失败（`parseMessage` 为中文原因，如「未提取到文字（疑似扫描件）」）。
-解析成功后文本进入内存索引，`课件检索` 工具按 `userId` 隔离，只能检索到本人课件。
+- `parseStatus`：`1` 已完成 / `2` 解析失败（`parseMessage` 为中文原因，如「未提取到文字（疑似扫描件）」）。
+- `sections`：按出现顺序去重的课件小节标题；`paragraphs`：按小节切好的段落（`seq` 从 1 开始）。
+  业务层可用 `paragraphs` 写入 `t_courseware_text`、用 `sections` 生成 `t_knowledge_node` 子节点（当前后端仅写了根节点）。
+- 解析成功后文本进入内存索引，`课件检索` 工具按 `userId` 隔离，只能检索到本人课件；检索结果的引用行会带上小节名。
+
+**移除索引：`DELETE /agent/courseware/{coursewareId}?userId=7`**
+
+课件被逻辑删除后由 Java 业务层调用，移除内存索引中的课件文本（只能移除本人的），后续检索不再命中。
+
+```json
+{"coursewareId": 130, "removed": true, "finished": true}
+```
+
+`removed=false` 表示索引里本来没有这份课件（或归属不匹配），重复调用是安全的。
 
 
 ## 本地运行（VS Code）
