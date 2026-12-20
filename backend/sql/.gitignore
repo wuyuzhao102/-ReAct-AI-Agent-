@@ -1,2 +1,3 @@
 # 根目录规则默认忽略 *.sql；本目录只放允许入库的建表脚本
 !schema.sql
+!migration_knowledge_graph.sql

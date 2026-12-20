@@ -30,20 +30,14 @@ class CoursewareDoc:
 
 
 @dataclass
-class Note:
-    id: int
-    user_id: int
-    title: str
-    content: str
-
-
-@dataclass
 class SearchHit:
     courseware_id: int
     courseware_title: str
     paragraph: str
     score: int
     section: str | None = None
+    # 段落序号，用于检索时带出同一课件中的前后相邻段落
+    seq: int = 0
 
 
 def query_terms(query: str) -> set[str]:
@@ -64,8 +58,6 @@ def query_terms(query: str) -> set[str]:
 @dataclass
 class InMemoryStore:
     _docs: dict[int, CoursewareDoc] = field(default_factory=dict)
-    _notes: dict[int, Note] = field(default_factory=dict)
-    _next_note_id: int = 1
 
     # ---------------- 课件 ----------------
     def add_courseware(
@@ -99,33 +91,53 @@ class InMemoryStore:
             return docs
         return [doc for doc in docs if doc.user_id == user_id]
 
+    def replace_user_courseware(self, user_id: int, docs: list[CoursewareDoc]) -> None:
+        """用业务层索引快照替换该用户的内存课件，避免残留旧解析或演示数据。"""
+        self._docs = {
+            doc_id: doc for doc_id, doc in self._docs.items() if doc.user_id != user_id
+        }
+        for doc in docs:
+            doc.user_id = user_id
+            self._docs[doc.id] = doc
+
+    def get_documents(
+        self,
+        courseware_id: int | None = None,
+        user_id: int | None = None,
+    ) -> list[CoursewareDoc]:
+        """按用户与课件编号取出可检索的课件，供检索工具判断全文/小节策略。"""
+        if courseware_id is not None:
+            doc = self._docs.get(courseware_id)
+            docs = [doc] if doc else []
+        else:
+            docs = list(self._docs.values())
+        if user_id is not None:
+            docs = [doc for doc in docs if doc.user_id == user_id]
+        return docs
+
     def search(
         self,
         query: str,
         courseware_id: int | None = None,
-        top_k: int = 3,
+        top_k: int = 5,
         user_id: int | None = None,
     ) -> list[SearchHit]:
         terms = query_terms(query)
         if not terms:
             return []
 
-        if courseware_id is not None:
-            doc = self._docs.get(courseware_id)
-            docs = [doc] if doc else []
-        else:
-            docs = list(self._docs.values())
-
-        if user_id is not None:
-            docs = [doc for doc in docs if doc.user_id == user_id]
+        docs = self.get_documents(courseware_id=courseware_id, user_id=user_id)
 
         hits: list[SearchHit] = []
         for doc in docs:
-            for block in self._paragraphs_of(doc):
+            for block in self.paragraphs_of(doc):
                 para = block.content.strip()
                 if not para:
                     continue
                 score = sum(para.count(t) for t in terms)
+                if block.section:
+                    # 问题常直接问小节主题；小节标题命中时同样给段落加权
+                    score += 2 * sum(block.section.count(t) for t in terms)
                 if score > 0:
                     hits.append(
                         SearchHit(
@@ -134,14 +146,15 @@ class InMemoryStore:
                             paragraph=para,
                             score=score,
                             section=block.section,
+                            seq=block.seq,
                         )
                     )
 
-        hits.sort(key=lambda h: h.score, reverse=True)
+        hits.sort(key=lambda h: (-h.score, h.courseware_id, h.seq))
         return hits[: max(1, top_k)]
 
     @staticmethod
-    def _paragraphs_of(doc: CoursewareDoc) -> list[TextParagraph]:
+    def paragraphs_of(doc: CoursewareDoc) -> list[TextParagraph]:
         if doc.paragraphs:
             return doc.paragraphs
         # 兼容早期直接写 text 的调用方（测试 / 演示数据）
@@ -151,21 +164,9 @@ class InMemoryStore:
             if para.strip()
         ]
 
-    # ---------------- 笔记 ----------------
-    def add_note(self, user_id: int, title: str, content: str) -> Note:
-        note = Note(id=self._next_note_id, user_id=user_id, title=title, content=content)
-        self._notes[note.id] = note
-        self._next_note_id += 1
-        return note
-
-    def list_notes(self, user_id: int) -> list[Note]:
-        return [n for n in self._notes.values() if n.user_id == user_id]
-
     # ---------------- 测试用 ----------------
     def clear(self) -> None:
         self._docs.clear()
-        self._notes.clear()
-        self._next_note_id = 1
 
 
 # 进程内单例（开发期够用；多 worker 部署时需替换为真实存储）

@@ -55,6 +55,7 @@ public class SecurityConfig {
                                 "/api/auth/register",
                                 "/api/auth/login",
                                 "/api/health",
+                                "/api/internal/agent/**",
                                 "/error",
                                 "/v3/api-docs",
                                 "/v3/api-docs/**",

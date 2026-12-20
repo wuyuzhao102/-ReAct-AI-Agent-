@@ -23,7 +23,12 @@ export function buildWrongQuestionPayload(form = {}) {
     coursewareId = Number.isFinite(parsed) ? parsed : null
   }
 
-  return { question, answer, analysis, coursewareId }
+  const payload = { question, answer, analysis, coursewareId }
+  if (form.knowledgeNodeId !== '' && form.knowledgeNodeId !== null && form.knowledgeNodeId !== undefined) {
+    const parsed = Number(form.knowledgeNodeId)
+    if (Number.isFinite(parsed)) payload.knowledgeNodeId = parsed
+  }
+  return payload
 }
 
 export const WRONG_QUESTION_LIMITS = {

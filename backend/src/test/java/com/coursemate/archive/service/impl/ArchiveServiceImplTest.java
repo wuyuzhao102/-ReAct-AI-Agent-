@@ -20,6 +20,8 @@ import com.coursemate.common.exception.BizException;
 import com.coursemate.common.exception.ErrorCode;
 import com.coursemate.courseware.entity.Courseware;
 import com.coursemate.courseware.mapper.CoursewareMapper;
+import com.coursemate.graph.entity.KnowledgeNode;
+import com.coursemate.graph.mapper.KnowledgeNodeMapper;
 import com.coursemate.integration.agent.AgentTraceStep;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -63,6 +65,9 @@ class ArchiveServiceImplTest {
     @Mock
     private CoursewareMapper coursewareMapper;
 
+    @Mock
+    private KnowledgeNodeMapper knowledgeNodeMapper;
+
     private ArchiveServiceImpl archiveService;
 
     @BeforeAll
@@ -76,7 +81,7 @@ class ArchiveServiceImplTest {
     void setUp() {
         archiveService = new ArchiveServiceImpl(
                 archiveQueryMapper, noteMapper, wrongQuestionMapper, messageMapper,
-                coursewareMapper, new ObjectMapper());
+                coursewareMapper, knowledgeNodeMapper, new ObjectMapper());
     }
 
     @Test
@@ -195,6 +200,9 @@ class ArchiveServiceImplTest {
         courseware.setUserId(1L);
         courseware.setFileName("高数.pdf");
         when(coursewareMapper.selectById(5L)).thenReturn(courseware);
+        KnowledgeNode root = node(100L, 5L, null, "高数.pdf");
+        KnowledgeNode section = node(101L, 5L, 100L, "第一章 极限");
+        when(knowledgeNodeMapper.selectByCoursewareId(5L)).thenReturn(List.of(root, section));
         when(wrongQuestionMapper.insert(any())).thenAnswer(invocation -> {
             WrongQuestion question = invocation.getArgument(0);
             question.setId(33L);
@@ -202,10 +210,12 @@ class ArchiveServiceImplTest {
         });
 
         WrongQuestionVO result = archiveService.createWrongQuestion(1L,
-                new WrongQuestionCreateRequest(5L, "  求极限  ", "  3  ", "  "));
+                new WrongQuestionCreateRequest(5L, "  求极限  ", "  3  ", "  ", null));
 
         assertEquals(33L, result.getId());
         assertEquals("高数.pdf", result.getCoursewareName());
+        assertEquals(101L, result.getKnowledgeNodeId());
+        assertEquals("第一章 极限", result.getKnowledgeNodeName());
         assertEquals("求极限", result.getQuestion());
         assertEquals("3", result.getAnswer());
         assertEquals(null, result.getAnalysis());
@@ -213,6 +223,38 @@ class ArchiveServiceImplTest {
         verify(wrongQuestionMapper).insert(captor.capture());
         assertEquals(1L, captor.getValue().getUserId());
         assertEquals(5L, captor.getValue().getCoursewareId());
+        assertEquals(101L, captor.getValue().getKnowledgeNodeId());
+
+        ArgumentCaptor<KnowledgeNode> updatedCaptor = ArgumentCaptor.forClass(KnowledgeNode.class);
+        verify(knowledgeNodeMapper, org.mockito.Mockito.times(2)).updateById(updatedCaptor.capture());
+        assertTrue(updatedCaptor.getAllValues().stream().allMatch(node -> node.getMasteryLevel() == 1));
+        assertTrue(updatedCaptor.getAllValues().stream()
+                .allMatch(node -> node.getAccuracy().compareTo(new java.math.BigDecimal("0.00")) == 0));
+    }
+
+    @Test
+    void createWrongQuestionUsesExplicitKnowledgeNodeAndDerivesCourseware() {
+        Courseware courseware = new Courseware();
+        courseware.setId(5L);
+        courseware.setUserId(1L);
+        courseware.setFileName("高数.pdf");
+        KnowledgeNode root = node(100L, 5L, null, "高数.pdf");
+        KnowledgeNode section = node(102L, 5L, 100L, "洛必达法则");
+        when(knowledgeNodeMapper.selectById(102L)).thenReturn(section);
+        when(coursewareMapper.selectById(5L)).thenReturn(courseware);
+        when(knowledgeNodeMapper.selectByCoursewareId(5L)).thenReturn(List.of(root, section));
+        when(wrongQuestionMapper.insert(any())).thenAnswer(invocation -> {
+            WrongQuestion question = invocation.getArgument(0);
+            question.setId(34L);
+            return 1;
+        });
+
+        WrongQuestionVO result = archiveService.createWrongQuestion(1L,
+                new WrongQuestionCreateRequest(null, "题目", null, null, 102L));
+
+        assertEquals(5L, result.getCoursewareId());
+        assertEquals(102L, result.getKnowledgeNodeId());
+        assertEquals("高数.pdf", result.getCoursewareName());
     }
 
     @Test
@@ -224,10 +266,20 @@ class ArchiveServiceImplTest {
 
         BizException exception = assertThrows(BizException.class,
                 () -> archiveService.createWrongQuestion(1L,
-                        new WrongQuestionCreateRequest(5L, "题目", null, null)));
+                        new WrongQuestionCreateRequest(5L, "题目", null, null, null)));
 
         assertEquals(ErrorCode.NOT_FOUND, exception.getErrorCode());
         verifyNoInteractions(wrongQuestionMapper);
+    }
+
+    private static KnowledgeNode node(Long id, Long coursewareId, Long parentId, String name) {
+        KnowledgeNode node = new KnowledgeNode();
+        node.setId(id);
+        node.setCoursewareId(coursewareId);
+        node.setParentId(parentId);
+        node.setName(name);
+        node.setMasteryLevel(0);
+        return node;
     }
 
     private static SessionVO session(Long id, String sessionId) {

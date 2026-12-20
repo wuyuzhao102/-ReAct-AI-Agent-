@@ -36,4 +36,12 @@ public interface KnowledgeNodeMapper extends BaseMapper<KnowledgeNode> {
             """)
     List<KnowledgeNodeVO> selectNodes(@Param("userId") Long userId,
                                       @Param("coursewareId") Long coursewareId);
+
+    @Select("""
+            SELECT id, courseware_id, name, parent_id, mastery_level, accuracy
+            FROM t_knowledge_node
+            WHERE courseware_id = #{coursewareId}
+            ORDER BY parent_id IS NULL DESC, id ASC
+            """)
+    List<KnowledgeNode> selectByCoursewareId(@Param("coursewareId") Long coursewareId);
 }

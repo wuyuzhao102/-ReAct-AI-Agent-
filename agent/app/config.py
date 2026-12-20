@@ -33,10 +33,24 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.2
     llm_max_tokens: int = 2048
 
+    # ---------- 业务层只读索引 ----------
+    # Java 业务层地址；首次对话时从 /api/internal/agent/courseware-index 拉取已解析段落
+    backend_base_url: str = "http://localhost:8080"
+    # 非本机部署时与 Java 端一起配置 INTERNAL_API_TOKEN
+    internal_api_token: str = ""
+    backend_sync_timeout_seconds: float = 3.0
+
     # ---------- ReAct 循环 ----------
     max_react_steps: int = 8
-    # 单次对话的总超时（秒），到点带着已有轨迹中止
-    agent_timeout_seconds: int = 120
+    # 单次对话的总超时（秒），到点带着已有轨迹中止。
+    # 实测（DeepSeek，5 次）平均约 5.2s、最大约 7.4s，默认取 30s 留出波动余量
+    agent_timeout_seconds: int = 30
+
+    # ---------- 课件检索 ----------
+    # 课件文本不超过该字数时，检索工具直接返回全文，避免小课件只靠少量关键词命中
+    small_courseware_max_chars: int = 8000
+    # 检索结果放进上下文的总字数上限（含多个相关段落 / 全文）
+    search_max_context_chars: int = 12000
 
     # ---------- 课件文件 ----------
     # 课件原文件存放根目录；与 Java 服务的 app.upload.root 指向同一目录

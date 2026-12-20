@@ -32,8 +32,14 @@ from app.react.types import StepDecision
 from app.schemas import TraceStep
 from app.tools.box import ToolBox
 
-# 单条 Observation 放进 prompt 时的上限，防止课件原文把上下文撑爆
-_MAX_OBSERVATION_CHARS = 2000
+# 单条 Observation 放进 prompt 时的上限。短课件会整份返回（≤8000 字），
+# 这里要留足空间，不能把检索到的全文提前截断。
+_MAX_OBSERVATION_CHARS = 12000
+
+# 会话历史限制：只带最近 8 条（约 4 轮），单条 ≤ 500 字，全部历史 ≤ 2000 字
+MAX_HISTORY_MESSAGES = 8
+MAX_HISTORY_MESSAGE_CHARS = 500
+MAX_HISTORY_TOTAL_CHARS = 2000
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 
@@ -42,10 +48,14 @@ SYSTEM_PROMPT_HEADER = (
     "你需要根据学生的提问和已经执行过的步骤，判断下一步是调用工具，还是给出最终回答。\n\n"
     "【硬性要求】\n"
     "1. 涉及课程内容时，必须先调用「课件检索」取得学生课件的原文，再基于原文回答，禁止凭记忆编造；\n"
-    "2. 检索结果为“未找到”时，如实说明没查到，建议学生上传对应课件，不要编造内容；\n"
-    "3. 调用「习题生成」时，把检索到的课件原文放进 context 参数；\n"
-    "4. 资料已经足够回答时，直接给出 final_answer，不要重复调用同一个工具；\n"
-    "5. final_answer 使用 Markdown，引用课件内容时注明《课件名》或课件编号。\n"
+    "2. 课件检索在课件内容较少时会返回整份全文，较长时会返回相关小节的段落；"
+    "请充分利用检索结果中与问题相关的全部内容，不要只看第一条或第一段；\n"
+    "3. 第一次检索没有命中或信息不足时，可换用更具体的关键词再调用一次「课件检索」；"
+    "仍不足时如实说明课件未覆盖该问题，并列出检索结果中给出的已覆盖小节，"
+    "建议学生补充上传对应课件，严禁凭记忆补编；\n"
+    "4. 调用「习题生成」时，把检索到的课件原文放进 context 参数；\n"
+    "5. 资料已经足够回答时，直接给出 final_answer，不要重复调用同一个工具；\n"
+    "6. final_answer 使用 Markdown，引用课件内容时注明《课件名》；检索结果带小节时同时注明小节名。\n"
 )
 
 
@@ -53,6 +63,52 @@ def _truncate(text: str, limit: int = _MAX_OBSERVATION_CHARS) -> str:
     if len(text) <= limit:
         return text
     return f"{text[:limit]}…（内容过长，已截断，原文共 {len(text)} 字）"
+
+
+def _history_value(item: Any, key: str) -> Any:
+    if isinstance(item, dict):
+        return item.get(key)
+    return getattr(item, key, None)
+
+
+def normalize_history(history: list[Any] | None) -> list[dict[str, str]]:
+    """整理历史消息：只留最近 8 条 user/assistant，逐条截断并限制总长度。
+
+    历史由 Java 层按 userId + sessionId 查好后传入，agent 不查库；
+    这里只做角色过滤与长度限制，防止把 system 消息或超长文本带进 prompt。
+    """
+    if not history:
+        return []
+
+    cleaned: list[dict[str, str]] = []
+    for item in history:
+        role = str(_history_value(item, "role") or "").strip().lower()
+        if role not in ("user", "assistant"):
+            continue
+        content = str(_history_value(item, "content") or "").strip()
+        if not content:
+            continue
+        if len(content) > MAX_HISTORY_MESSAGE_CHARS:
+            content = content[:MAX_HISTORY_MESSAGE_CHARS]
+        cleaned.append({"role": role, "content": content})
+
+    cleaned = cleaned[-MAX_HISTORY_MESSAGES:]
+
+    # 总长度从最新消息往前累加，优先保留最近的内容
+    kept: list[dict[str, str]] = []
+    used = 0
+    for message in reversed(cleaned):
+        remaining = MAX_HISTORY_TOTAL_CHARS - used
+        if remaining <= 0:
+            break
+        content = message["content"]
+        if len(content) > remaining:
+            content = content[:remaining]
+        if content:
+            kept.append({"role": message["role"], "content": content})
+            used += len(content)
+    kept.reverse()
+    return kept
 
 
 def _describe_tool(tool: Any) -> str:
@@ -170,6 +226,7 @@ class LLMReasoner:
         timeout: float = 30.0,
         temperature: float = 0.2,
         max_tokens: int = 2048,
+        history: list[Any] | None = None,
         fallback: Reasoner | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -179,6 +236,8 @@ class LLMReasoner:
         self.timeout = timeout
         self.temperature = temperature
         self.max_tokens = max_tokens
+        # 预先整理并截断历史，避免每轮决策重复处理同一份历史
+        self.history = normalize_history(history)
         self.fallback: Reasoner = fallback or RuleBasedReasoner()
         self._transport = transport
         self.degraded = False
@@ -192,6 +251,7 @@ class LLMReasoner:
         question: str,
         trace: list[TraceStep],
         toolbox: ToolBox,
+        remaining_seconds: float | None = None,
     ) -> StepDecision:
         if self.degraded:
             return self._fallback(step, question, trace, toolbox, self.last_error)
@@ -201,11 +261,21 @@ class LLMReasoner:
             self.degraded = True
             return self._fallback(step, question, trace, toolbox, self.last_error)
 
+        # 总超时剩余时间不足时不再发起大模型请求，避免本次调用把总时限拖穿
+        if remaining_seconds is not None and remaining_seconds <= 0:
+            self.last_error = "对话剩余时间不足，未调用大模型"
+            self.degraded = True
+            return self._fallback(step, question, trace, toolbox, self.last_error)
+
+        request_timeout = self.timeout
+        if remaining_seconds is not None:
+            request_timeout = min(self.timeout, max(0.1, float(remaining_seconds)))
+
         try:
             messages = self.build_messages(
                 step=step, question=question, trace=trace, toolbox=toolbox
             )
-            content = self._call_model(messages)
+            content = self._call_model(messages, timeout=request_timeout)
             decision = to_decision(extract_json_object(content))
         except Exception as exc:  # noqa: BLE001 模型侧任何异常都必须降级，保证必定返回
             self.last_error = self._safe_reason(exc)
@@ -231,13 +301,18 @@ class LLMReasoner:
         trace: list[TraceStep],
         toolbox: ToolBox,
     ) -> list[dict[str, str]]:
-        return [
-            {"role": "system", "content": build_system_prompt(toolbox)},
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": build_system_prompt(toolbox)}
+        ]
+        # 顺序：系统提示词 → 历史（user/assistant）→ 本轮问题与 ReAct 轨迹
+        messages.extend(self.history)
+        messages.append(
             {
                 "role": "user",
                 "content": build_history_text(question, trace, step),
-            },
-        ]
+            }
+        )
+        return messages
 
     # ---------------- HTTP ----------------
     @property
@@ -247,7 +322,9 @@ class LLMReasoner:
             return base
         return f"{base}/chat/completions"
 
-    def _call_model(self, messages: list[dict[str, str]]) -> str:
+    def _call_model(
+        self, messages: list[dict[str, str]], timeout: float | None = None
+    ) -> str:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -259,7 +336,7 @@ class LLMReasoner:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        with httpx.Client(timeout=self.timeout, transport=self._transport) as client:
+        with httpx.Client(timeout=timeout or self.timeout, transport=self._transport) as client:
             response = client.post(self.endpoint, json=payload, headers=headers)
             response.raise_for_status()
             data = response.json()

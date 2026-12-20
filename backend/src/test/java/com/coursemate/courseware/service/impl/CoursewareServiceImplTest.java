@@ -131,6 +131,18 @@ class CoursewareServiceImplTest {
     }
 
     @Test
+    void uploadRejectsExecutableContentWithCoursewareExtension() {
+        MockMultipartFile disguised = new MockMultipartFile(
+                "file", "伪装.pdf", "application/pdf", new byte[]{'M', 'Z', (byte) 0x90, 0});
+
+        BizException exception = assertThrows(BizException.class,
+                () -> coursewareService.upload(disguised, null, 11L));
+
+        assertEquals(ErrorCode.FILE_TYPE_UNSUPPORTED, exception.getErrorCode());
+        verifyNoInteractions(fileStorageService, coursewareMapper, eventPublisher);
+    }
+
+    @Test
     void uploadRejectsTooLongCourseName() {
         String tooLong = "课".repeat(65);
 

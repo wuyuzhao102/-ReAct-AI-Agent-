@@ -313,12 +313,35 @@
           />
         </el-form-item>
         <el-form-item label="关联课件（选填）">
-          <el-select v-model="wrongForm.coursewareId" clearable placeholder="全部课件" class="wrong-course-select">
+          <el-select
+            v-model="wrongForm.coursewareId"
+            clearable
+            placeholder="全部课件"
+            class="wrong-course-select"
+            @change="handleWrongCoursewareChange"
+          >
             <el-option
               v-for="cw in coursewareOptions"
               :key="cw.id"
               :label="cw.fileName"
               :value="cw.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="关联知识点（选填）">
+          <el-select
+            v-model="wrongForm.knowledgeNodeId"
+            clearable
+            :loading="wrongNodesLoading"
+            :disabled="!wrongForm.coursewareId"
+            :placeholder="wrongForm.coursewareId ? '不选择将按题目自动匹配' : '请先选择关联课件'"
+            class="wrong-course-select"
+          >
+            <el-option
+              v-for="node in wrongNodeOptions"
+              :key="node.id"
+              :label="node.name"
+              :value="node.id"
             />
           </el-select>
         </el-form-item>
@@ -349,6 +372,7 @@ import {
   listWrongQuestions,
 } from '../api/archive'
 import { listCourseware } from '../api/courseware'
+import { listKnowledgeNodes } from '../api/graph'
 import { buildWrongQuestionPayload, WRONG_QUESTION_LIMITS } from '../utils/wrong-question'
 import { showError } from '../api/http'
 import { useChatStore } from '../stores/chat'
@@ -356,6 +380,7 @@ import { MAX_PAGE_SIZE, PAGE_SIZE } from '../utils/constants'
 import { formatDateTime, formatRelativeDay, truncate } from '../utils/format'
 import {
   normalizeCourseware,
+  normalizeKnowledgeNode,
   normalizeMessage,
   normalizeNote,
   normalizeSession,
@@ -400,11 +425,15 @@ let filterTimer = null
 
 const wrongDialogVisible = ref(false)
 const wrongSaving = ref(false)
+const wrongNodesLoading = ref(false)
+const wrongNodeOptions = ref([])
+let wrongNodesRequestSeq = 0
 const wrongForm = reactive({
   question: '',
   answer: '',
   analysis: '',
   coursewareId: '',
+  knowledgeNodeId: '',
 })
 
 const currentTab = computed(() => tabs.find((tab) => tab.key === activeTab.value) || tabs[0])
@@ -605,7 +634,34 @@ function openWrongDialog() {
   wrongForm.answer = ''
   wrongForm.analysis = ''
   wrongForm.coursewareId = ''
+  wrongForm.knowledgeNodeId = ''
+  wrongNodeOptions.value = []
+  wrongNodesRequestSeq += 1
+  wrongNodesLoading.value = false
   wrongDialogVisible.value = true
+}
+
+async function handleWrongCoursewareChange(coursewareId) {
+  const requestSeq = ++wrongNodesRequestSeq
+  wrongForm.knowledgeNodeId = ''
+  wrongNodeOptions.value = []
+  if (coursewareId === '' || coursewareId === null || coursewareId === undefined) {
+    wrongNodesLoading.value = false
+    return
+  }
+  wrongNodesLoading.value = true
+  try {
+    const payload = await listKnowledgeNodes(coursewareId)
+    if (requestSeq !== wrongNodesRequestSeq) return
+    wrongNodeOptions.value = pickList(payload)
+      .map(normalizeKnowledgeNode)
+      .filter((node) => node.id !== null && node.id !== undefined)
+  } catch {
+    if (requestSeq !== wrongNodesRequestSeq) return
+    wrongNodeOptions.value = []
+  } finally {
+    if (requestSeq === wrongNodesRequestSeq) wrongNodesLoading.value = false
+  }
 }
 
 async function submitWrongQuestion() {

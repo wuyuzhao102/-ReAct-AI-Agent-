@@ -107,23 +107,6 @@ CREATE TABLE IF NOT EXISTS t_note (
   COLLATE = utf8mb4_unicode_ci
   COMMENT = '笔记表';
 
-CREATE TABLE IF NOT EXISTS t_wrong_question (
-    id            BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
-    user_id       BIGINT      NOT NULL COMMENT '所属用户ID',
-    courseware_id BIGINT      DEFAULT NULL COMMENT '来源课件ID',
-    question      TEXT        NOT NULL COMMENT '题目内容',
-    answer        TEXT        DEFAULT NULL COMMENT '正确答案',
-    analysis      TEXT        DEFAULT NULL COMMENT '解析',
-    created_at    DATETIME    NOT NULL COMMENT '录入时间',
-    PRIMARY KEY (id),
-    KEY idx_user_courseware (user_id, courseware_id),
-    CONSTRAINT fk_wq_user FOREIGN KEY (user_id) REFERENCES t_user (id),
-    CONSTRAINT fk_wq_courseware FOREIGN KEY (courseware_id) REFERENCES t_courseware (id)
-) ENGINE = InnoDB
-  DEFAULT CHARSET = utf8mb4
-  COLLATE = utf8mb4_unicode_ci
-  COMMENT = '错题表';
-
 CREATE TABLE IF NOT EXISTS t_knowledge_node (
     id            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
     courseware_id BIGINT       NOT NULL COMMENT '所属课件ID',
@@ -139,3 +122,23 @@ CREATE TABLE IF NOT EXISTS t_knowledge_node (
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci
   COMMENT = '知识点表';
+
+CREATE TABLE IF NOT EXISTS t_wrong_question (
+    id                BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+    user_id           BIGINT      NOT NULL COMMENT '所属用户ID',
+    courseware_id     BIGINT      DEFAULT NULL COMMENT '来源课件ID',
+    knowledge_node_id BIGINT      DEFAULT NULL COMMENT '关联知识点ID',
+    question          TEXT        NOT NULL COMMENT '题目内容',
+    answer            TEXT        DEFAULT NULL COMMENT '正确答案',
+    analysis          TEXT        DEFAULT NULL COMMENT '解析',
+    created_at        DATETIME    NOT NULL COMMENT '录入时间',
+    PRIMARY KEY (id),
+    KEY idx_user_courseware (user_id, courseware_id),
+    KEY idx_wrong_knowledge_node (knowledge_node_id),
+    CONSTRAINT fk_wq_user FOREIGN KEY (user_id) REFERENCES t_user (id),
+    CONSTRAINT fk_wq_courseware FOREIGN KEY (courseware_id) REFERENCES t_courseware (id),
+    CONSTRAINT fk_wq_knowledge_node FOREIGN KEY (knowledge_node_id) REFERENCES t_knowledge_node (id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci
+  COMMENT = '错题表';

@@ -29,6 +29,7 @@ class Reasoner(Protocol):
         question: str,
         trace: list[TraceStep],
         toolbox: ToolBox,
+        remaining_seconds: float | None = None,
     ) -> StepDecision: ...
 
 
@@ -53,7 +54,9 @@ class RuleBasedReasoner:
         question: str,
         trace: list[TraceStep],
         toolbox: ToolBox,
+        remaining_seconds: float | None = None,
     ) -> StepDecision:
+        # 规则引擎不访问网络，remaining_seconds 仅用于满足 Reasoner 协议
         done = {t.action for t in trace if t.action}
         observation = _last_observation(trace)
 
@@ -64,6 +67,25 @@ class RuleBasedReasoner:
                 action_input={"keyword": question},
             )
 
+        search_obs = next((t.observation or "" for t in trace if t.action == "课件检索"), "")
+        search_missed = search_obs.lstrip().startswith("未在课件中找到")
+        exam_date = self._extract_date(question)
+
+        # 检索未命中：不生成空习题、不归档空笔记；如果用户明确给了考试日期，
+        # 仍按需求生成一份学习计划，并在结尾说明课件范围。
+        if search_missed and "习题生成" not in done:
+            if exam_date is not None and "备考计划" not in done:
+                return StepDecision(
+                    thought=f"课件未命中该知识点，但用户提到了考试时间 {exam_date}，先生成倒排复习计划。",
+                    action="备考计划",
+                    action_input={"exam_date": exam_date, "weak_points": question},
+                )
+            plan_obs = next((t.observation or "" for t in trace if t.action == "备考计划"), "")
+            return StepDecision(
+                thought="检索没有命中课件内容，不能继续生成习题或归档，先如实告诉学生课件未覆盖。",
+                final_answer=self._no_hit_answer(question, search_obs, plan_obs),
+            )
+
         if "习题生成" not in done:
             return StepDecision(
                 thought="已拿到课件原文，基于它出一组配套练习。",
@@ -71,7 +93,6 @@ class RuleBasedReasoner:
                 action_input={"context": observation, "count": 3, "difficulty": "medium"},
             )
 
-        exam_date = self._extract_date(question)
         # 只要提到考试日期，就补一份倒排计划
         if exam_date is not None and "备考计划" not in done:
             return StepDecision(
@@ -108,6 +129,28 @@ class RuleBasedReasoner:
     def _collect_content(trace: list[TraceStep]) -> str:
         parts = [t.observation for t in trace if t.observation and len(t.observation) > 20]
         return "\n\n---\n\n".join(parts)
+
+    @staticmethod
+    def _no_hit_answer(question: str, observation: str, plan_observation: str = "") -> str:
+        detail = (observation or "").strip()
+        if len(detail) > 1200:
+            detail = detail[:1200] + "…"
+        blocks = [
+            f"## 关于「{question[:40]}」的说明",
+            "",
+            "未在当前课件中找到与该问题直接匹配的内容，暂时无法依据课件回答。",
+            "",
+            detail,
+        ]
+        if plan_observation:
+            blocks += ["", "### 备考计划（按你提供的考试日期生成）", plan_observation]
+        blocks += [
+            "",
+            "### 建议",
+            "- 换一个更具体的知识点名称再问一次；",
+            "- 如果课件确实没有这部分内容，请补充上传对应章节的课件。",
+        ]
+        return "\n".join(blocks)
 
     def _final_answer(self, question: str, trace: list[TraceStep]) -> str:
         search_obs = next(

@@ -165,6 +165,9 @@
                         {{ row.parseMessage || '未提取到文字（疑似扫描件）' }}
                       </span>
                       <span v-else class="file-sub">已上传，等待解析</span>
+                      <span v-if="isLowText(row)" class="file-sub tone-warning-text">
+                        文字较少，仅能依据已提取内容回答
+                      </span>
                     </div>
                   </div>
                 </td>
@@ -265,6 +268,10 @@
           <span>解析字数</span>
           <strong>{{ detailItem.charCount }} 字</strong>
         </div>
+        <p v-if="isLowText(detailItem)" class="detail-coverage-warning">
+          <el-icon><WarningFilled /></el-icon>
+          该课件提取到的文字较少，系统只能依据课件已有内容回答，建议补充上传完整章节。
+        </p>
       </div>
       <template #footer>
         <el-button @click="detailVisible = false">关闭</el-button>
@@ -301,6 +308,7 @@ import {
   PARSE_STATUS,
   PARSE_STATUS_META,
   POLL_INTERVAL_MS,
+  isLowTextCourseware,
   normalizeParseStatus,
 } from '../utils/constants'
 import { fileBadge, formatDateTime, formatFileSize, extensionOf } from '../utils/format'
@@ -357,6 +365,10 @@ const STATUS_QUERY = {
 function statusMeta(row) {
   const status = normalizeParseStatus(row.parseStatus)
   return PARSE_STATUS_META[status] || PARSE_STATUS_META[PARSE_STATUS.PARSING]
+}
+
+function isLowText(row) {
+  return row?.parseStatus === PARSE_STATUS.DONE && isLowTextCourseware(row.charCount)
 }
 
 function progressOf(row) {
@@ -935,6 +947,10 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
+.tone-warning-text {
+  color: var(--warning);
+}
+
 .status-cell {
   display: flex;
   flex-direction: column;
@@ -1070,6 +1086,19 @@ onBeforeUnmount(() => {
   margin: 4px 0 0;
   font-size: 13px;
   line-height: 1.7;
+}
+
+.detail-coverage-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--warning-light);
+  color: var(--warning);
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 
 @media (max-width: 1280px) {

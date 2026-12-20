@@ -55,6 +55,11 @@ def test_rule_reasoner_completes_full_chain():
     assert len(result.trace) == 4  # 3 次工具 + 1 次收尾
     assert "课件里的依据" in result.answer
     assert "配套练习" in result.answer
+    # 智能体只提交草稿，不声称已经落库
+    assert result.archive is not None
+    assert result.archive.title.startswith("复习资料：")
+    assert "等待业务层保存" in result.answer
+    assert "已归档：" not in result.answer
 
 
 def test_rule_reasoner_adds_plan_when_exam_date_given():
@@ -65,6 +70,20 @@ def test_rule_reasoner_adds_plan_when_exam_date_given():
     assert "备考计划" in actions
     assert result.finished is True
     assert "备考计划" in result.answer
+
+
+def test_rule_reasoner_stops_when_courseware_not_found():
+    """检索未命中时不生成空习题、不归档空笔记，直接说明课件未覆盖。"""
+    store.clear()
+    store.add_courseware(1, "高等数学 · 极限", DEMO_COURSEWARE, user_id=1)
+
+    result = _agent(RuleBasedReasoner()).run("量子力学怎么复习")
+
+    actions = [t.action for t in result.trace if t.action]
+    assert actions == ["课件检索"]
+    assert result.finished is True
+    assert "未在当前课件中找到" in result.answer
+    assert result.archive is None
 
 
 # ---------------- 安全阀 1：轮次上限 ----------------
@@ -87,6 +106,42 @@ def test_aborts_on_repeated_identical_action():
     assert result.finished is False
     assert "重复调用" in result.answer
     assert len(result.trace) == 2
+
+
+def test_repeated_call_is_blocked_before_tool_execution():
+    """FR-AGENT-09：重复的调用必须在执行前拦下，不能重复产生副作用（如重复归档）。"""
+    archive = StepDecision(
+        thought="归档笔记",
+        action="笔记归档",
+        action_input={"title": "极限笔记", "content": "极限的定义与两个重要极限"},
+    )
+    result = _agent(ScriptedReasoner([archive, archive])).run("整理笔记")
+
+    assert result.finished is False
+    assert "重复调用" in result.answer
+    # 第二次调用没有真正执行工具，只保留了一条待业务层保存的归档草稿
+    assert result.archive is not None
+    assert result.archive.title == "极限笔记"
+    assert "已拦截" in result.trace[1].observation
+
+
+# ---------------- 安全阀 2b：连续失败跳过 ----------------
+def test_skips_tool_after_two_consecutive_failures():
+    reasoner = ScriptedReasoner(
+        [
+            StepDecision(thought="试一次", action="no_such_tool", action_input={"try": 1}),
+            StepDecision(thought="再试一次", action="no_such_tool", action_input={"try": 2}),
+            StepDecision(thought="第三次", action="no_such_tool", action_input={"try": 3}),
+            StepDecision(thought="放弃", final_answer="工具不可用，已给出回答"),
+        ]
+    )
+    result = _agent(reasoner).run("测试")
+
+    assert result.finished is True
+    assert "工具调用失败" in result.trace[0].observation
+    assert "工具调用失败" in result.trace[1].observation
+    assert "已跳过" in result.trace[2].observation
+    assert "连续失败" in result.trace[2].observation
 
 
 # ---------------- 安全阀 3：工具异常 ----------------
@@ -182,3 +237,52 @@ def test_timeout_disabled_by_default():
     result = _agent(RuleBasedReasoner()).run("高数极限怎么复习")
     assert result.finished is True
     assert len(result.trace) == 4
+
+
+def test_slow_decision_times_out_without_executing_tool():
+    """决策本身消耗掉全部时限时，不再执行工具，立即带已有轨迹中止。"""
+    clock = _FakeClock()
+
+    class SlowReasoner:
+        def decide(self, **_: object) -> StepDecision:
+            clock.now += 2.0
+            return StepDecision(
+                thought="归档",
+                action="笔记归档",
+                action_input={"title": "标题", "content": "内容"},
+            )
+
+    agent = ReActAgent(
+        toolbox=ToolBox(user_id=1, session_id="sess-1"),
+        reasoner=SlowReasoner(),
+        max_steps=8,
+        timeout_seconds=1,
+        clock=clock,
+    )
+    result = agent.run("整理")
+
+    assert result.finished is False
+    assert "超时" in result.answer
+    assert len(result.trace) == 1
+    assert result.archive is None
+
+
+def test_passes_remaining_time_to_reasoner():
+    clock = _FakeClock()
+    seen: list[float | None] = []
+
+    class SpyReasoner:
+        def decide(self, **kwargs: object) -> StepDecision:
+            seen.append(kwargs.get("remaining_seconds"))
+            return StepDecision(thought="直接回答", final_answer="好的")
+
+    agent = ReActAgent(
+        toolbox=ToolBox(user_id=1, session_id="sess-1"),
+        reasoner=SpyReasoner(),
+        max_steps=2,
+        timeout_seconds=5,
+        clock=clock,
+    )
+    agent.run("问题")
+
+    assert seen == [5.0]

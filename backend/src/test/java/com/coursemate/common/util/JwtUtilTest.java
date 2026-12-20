@@ -29,8 +29,11 @@ class JwtUtilTest {
     @Test
     void tamperedTokenIsRejected() {
         String token = jwtUtil.generate(7L, "huangbocheng");
-        char last = token.charAt(token.length() - 1);
-        String tampered = token.substring(0, token.length() - 1) + (last == 'a' ? 'b' : 'a');
+        // Base64url 末尾字符的有效位可能不足 6 位，只改最后一个字符不一定改变解码结果。
+        // 在载荷中部改一个字符，确保签名字节一定变化。
+        int index = token.indexOf('.') + 2;
+        char original = token.charAt(index);
+        String tampered = token.substring(0, index) + (original == 'a' ? 'b' : 'a') + token.substring(index + 1);
 
         assertFalse(jwtUtil.isValid(tampered));
     }
