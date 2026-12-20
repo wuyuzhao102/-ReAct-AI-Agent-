@@ -5,6 +5,11 @@
         <h1 class="page-title">AI 对话</h1>
         <p class="page-subtitle">
           当前课件：<strong>{{ activeCoursewareName }}</strong>
+          <span v-if="activeCoursewareChars" class="courseware-chars">· 已提取 {{ activeCoursewareChars }} 字</span>
+        </p>
+        <p v-if="activeLowText" class="coverage-hint">
+          <el-icon><WarningFilled /></el-icon>
+          该课件文字较少，仅能依据课件已有内容回答
         </p>
       </div>
       <div class="head-right">
@@ -215,7 +220,8 @@ import { useUserStore } from '../stores/user'
 import { useChatStore } from '../stores/chat'
 import { formatShortTime } from '../utils/format'
 import { normalizeCourseware, normalizeMessage, pickList } from '../utils/normalize'
-import { buildChatRequest, resolveChatSession } from '../utils/chat'
+import { buildChatRequest, resolveArchiveNote, resolveChatSession } from '../utils/chat'
+import { isLowTextCourseware } from '../utils/constants'
 
 const MAX_REACT_STEPS = 8
 const THINKING_HINT_DELAY_MS = 8000
@@ -249,6 +255,13 @@ const activeCoursewareName = computed(() => {
   if (!course) return '全部课件'
   return course.fileName || course.courseName || '已选课件'
 })
+
+const activeCoursewareChars = computed(() => {
+  const numeric = Number(activeCourseware.value?.charCount)
+  return Number.isFinite(numeric) && numeric > 0 ? numeric.toLocaleString() : ''
+})
+
+const activeLowText = computed(() => isLowTextCourseware(activeCourseware.value?.charCount))
 
 const starterQuestions = computed(() => [
   '帮我梳理这份课件第一章的重点',
@@ -477,7 +490,12 @@ async function sendMessage(text) {
     assistantMessage.pending = false
     assistantMessage.createdAt = data?.createdAt || new Date().toISOString()
 
-    if (trace.some((step) => step.action === '笔记归档') && data?.conversationId != null) {
+    const archiveNote = resolveArchiveNote(data)
+    if (archiveNote.id != null) {
+      assistantMessage.archivedNoteId = archiveNote.id
+    } else if (!archiveNote.present && trace.some((step) => step.action === '笔记归档')
+      && data?.conversationId != null) {
+      // 兼容旧版后端：没有 archiveNoteId 字段时再回查笔记列表。
       const resolvedNoteId = await resolveArchivedNoteId(data.conversationId)
       if (resolvedNoteId != null) assistantMessage.archivedNoteId = resolvedNoteId
     }
@@ -650,6 +668,21 @@ onBeforeUnmount(() => {
 .page-subtitle strong {
   color: var(--text-main);
   font-weight: 600;
+}
+
+.courseware-chars {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.coverage-hint {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 5px 0 0;
+  color: var(--warning);
+  font-size: 12.5px;
 }
 
 .head-right {

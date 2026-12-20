@@ -36,6 +36,8 @@ class SearchHit:
     paragraph: str
     score: int
     section: str | None = None
+    # 段落序号，用于检索时带出同一课件中的前后相邻段落
+    seq: int = 0
 
 
 def query_terms(query: str) -> set[str]:
@@ -98,33 +100,44 @@ class InMemoryStore:
             doc.user_id = user_id
             self._docs[doc.id] = doc
 
+    def get_documents(
+        self,
+        courseware_id: int | None = None,
+        user_id: int | None = None,
+    ) -> list[CoursewareDoc]:
+        """按用户与课件编号取出可检索的课件，供检索工具判断全文/小节策略。"""
+        if courseware_id is not None:
+            doc = self._docs.get(courseware_id)
+            docs = [doc] if doc else []
+        else:
+            docs = list(self._docs.values())
+        if user_id is not None:
+            docs = [doc for doc in docs if doc.user_id == user_id]
+        return docs
+
     def search(
         self,
         query: str,
         courseware_id: int | None = None,
-        top_k: int = 3,
+        top_k: int = 5,
         user_id: int | None = None,
     ) -> list[SearchHit]:
         terms = query_terms(query)
         if not terms:
             return []
 
-        if courseware_id is not None:
-            doc = self._docs.get(courseware_id)
-            docs = [doc] if doc else []
-        else:
-            docs = list(self._docs.values())
-
-        if user_id is not None:
-            docs = [doc for doc in docs if doc.user_id == user_id]
+        docs = self.get_documents(courseware_id=courseware_id, user_id=user_id)
 
         hits: list[SearchHit] = []
         for doc in docs:
-            for block in self._paragraphs_of(doc):
+            for block in self.paragraphs_of(doc):
                 para = block.content.strip()
                 if not para:
                     continue
                 score = sum(para.count(t) for t in terms)
+                if block.section:
+                    # 问题常直接问小节主题；小节标题命中时同样给段落加权
+                    score += 2 * sum(block.section.count(t) for t in terms)
                 if score > 0:
                     hits.append(
                         SearchHit(
@@ -133,14 +146,15 @@ class InMemoryStore:
                             paragraph=para,
                             score=score,
                             section=block.section,
+                            seq=block.seq,
                         )
                     )
 
-        hits.sort(key=lambda h: h.score, reverse=True)
+        hits.sort(key=lambda h: (-h.score, h.courseware_id, h.seq))
         return hits[: max(1, top_k)]
 
     @staticmethod
-    def _paragraphs_of(doc: CoursewareDoc) -> list[TextParagraph]:
+    def paragraphs_of(doc: CoursewareDoc) -> list[TextParagraph]:
         if doc.paragraphs:
             return doc.paragraphs
         # 兼容早期直接写 text 的调用方（测试 / 演示数据）

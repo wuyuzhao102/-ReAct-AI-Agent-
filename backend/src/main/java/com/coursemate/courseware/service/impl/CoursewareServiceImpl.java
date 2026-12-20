@@ -28,6 +28,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -170,6 +172,29 @@ public class CoursewareServiceImpl implements CoursewareService {
         }
         if (file.isEmpty()) {
             throw new BizException(ErrorCode.INVALID_PARAM, "课件文件内容为空");
+        }
+        rejectExecutableContent(file);
+    }
+
+    /**
+     * 仅检查扩展名会放过把 .exe 改名成 .pdf 的文件，因此再读取文件头拒绝常见可执行格式。
+     * 不在此处强校验 PDF/Word 魔数，避免对旧版 WPS 等兼容格式误判；解析阶段会继续校验文档内容。
+     */
+    private static void rejectExecutableContent(MultipartFile file) {
+        byte[] header = new byte[4];
+        int read;
+        try (InputStream input = file.getInputStream()) {
+            read = input.read(header);
+        } catch (IOException exception) {
+            throw new BizException(ErrorCode.SYSTEM_ERROR, "读取课件文件失败，请重新选择文件");
+        }
+        boolean pe = read >= 2 && header[0] == 'M' && header[1] == 'Z';
+        boolean elf = read >= 4 && header[0] == 0x7F && header[1] == 'E' && header[2] == 'L' && header[3] == 'F';
+        boolean javaClass = read >= 4 && (header[0] & 0xFF) == 0xCA && (header[1] & 0xFF) == 0xFE
+                && (header[2] & 0xFF) == 0xBA && (header[3] & 0xFF) == 0xBE;
+        boolean script = read >= 2 && header[0] == '#' && header[1] == '!';
+        if (pe || elf || javaClass || script) {
+            throw new BizException(ErrorCode.FILE_TYPE_UNSUPPORTED, "文件内容不是有效的课件格式，请上传 PDF 或 Word 文档");
         }
     }
 

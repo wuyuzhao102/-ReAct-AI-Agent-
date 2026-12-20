@@ -40,4 +40,15 @@ describe('buildWrongQuestionPayload', () => {
     expect(buildWrongQuestionPayload({ question: '题', coursewareId: '' }).coursewareId).toBeNull()
     expect(buildWrongQuestionPayload({ question: '题', coursewareId: 'abc' }).coursewareId).toBeNull()
   })
+
+  it('选择了知识点时提交 knowledgeNodeId，未选择时不附加该字段', () => {
+    const payload = buildWrongQuestionPayload({
+      question: '题',
+      coursewareId: 1,
+      knowledgeNodeId: '5',
+    })
+    expect(payload.knowledgeNodeId).toBe(5)
+    expect(buildWrongQuestionPayload({ question: '题' })).not.toHaveProperty('knowledgeNodeId')
+    expect(buildWrongQuestionPayload({ question: '题', knowledgeNodeId: 'abc' })).not.toHaveProperty('knowledgeNodeId')
+  })
 })

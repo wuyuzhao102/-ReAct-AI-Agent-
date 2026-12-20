@@ -72,6 +72,20 @@ def test_rule_reasoner_adds_plan_when_exam_date_given():
     assert "备考计划" in result.answer
 
 
+def test_rule_reasoner_stops_when_courseware_not_found():
+    """检索未命中时不生成空习题、不归档空笔记，直接说明课件未覆盖。"""
+    store.clear()
+    store.add_courseware(1, "高等数学 · 极限", DEMO_COURSEWARE, user_id=1)
+
+    result = _agent(RuleBasedReasoner()).run("量子力学怎么复习")
+
+    actions = [t.action for t in result.trace if t.action]
+    assert actions == ["课件检索"]
+    assert result.finished is True
+    assert "未在当前课件中找到" in result.answer
+    assert result.archive is None
+
+
 # ---------------- 安全阀 1：轮次上限 ----------------
 def test_stops_at_max_steps():
     reasoner = ScriptedReasoner(

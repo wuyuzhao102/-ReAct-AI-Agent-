@@ -76,6 +76,24 @@ def test_search_limits_to_courseware_id():
     assert "未在课件中找到" in out
 
 
+def test_search_small_courseware_returns_full_text():
+    """短课件命中关键词时直接返回全文，而不是只返回命中的前几段。"""
+    out = SEARCH_COURSEWARE.run(keyword="极限")
+
+    assert "以下提供全文" in out
+    assert "极限" in out
+    # 同一份小课件中未直接命中关键词的其他小节也应提供给模型
+    assert "洛必达法则" in out
+
+
+def test_search_small_courseware_miss_keeps_full_text_for_checking():
+    """短课件关键词未直接命中时仍附全文，同时保留未命中提示，便于如实回答边界。"""
+    out = SEARCH_COURSEWARE.run(keyword="量子力学")
+
+    assert "未在课件中找到" in out
+    assert "洛必达法则" in out
+
+
 # ---------------- 出题 ----------------
 def test_generate_exercises_produces_questions_and_answers():
     out = GENERATE_EXERCISES.run(context=DOC, count=2, difficulty="easy")

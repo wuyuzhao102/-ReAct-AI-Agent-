@@ -65,6 +65,24 @@ class CoursewareParseProcessorTest {
     }
 
     @Test
+    void deletedCoursewareDuringParseCleansAgentIndex() {
+        when(fileStorageService.resolveAbsolutePath("1/uuid.pdf"))
+                .thenReturn(Path.of("F:/uploads/1/uuid.pdf"));
+        AgentParseResponse response = new AgentParseResponse(
+                10L, 1, null, 1234, true, true,
+                List.of("第一章 极限"),
+                List.of(new AgentParseParagraph(1, "第一章 极限", "极限的定义")));
+        when(agentClient.parse(any())).thenReturn(response);
+        when(persistenceService.applySuccess(any(), eq(response))).thenReturn(false);
+        CoursewareUploadedEvent event = new CoursewareUploadedEvent(
+                10L, 1L, "1/uuid.pdf", "高数.pdf", "高等数学");
+
+        processor.process(event);
+
+        verify(agentClient).removeCourseware(10L, 1L);
+    }
+
+    @Test
     void failedParseDelegatesFailureMessage() {
         when(fileStorageService.resolveAbsolutePath("1/uuid.pdf"))
                 .thenReturn(Path.of("F:/uploads/1/uuid.pdf"));
