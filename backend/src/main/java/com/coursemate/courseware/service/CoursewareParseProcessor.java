@@ -52,8 +52,10 @@ public class CoursewareParseProcessor {
                     && Boolean.TRUE.equals(response.finished())) {
                 boolean updated = persistenceService.applySuccess(event, response);
                 if (!updated) {
-                    // 用户在解析期间删除课件时，结果直接丢弃。
-                    log.info("课件 {} 已删除或不存在，忽略本次解析回写", event.coursewareId());
+                    // 用户在解析期间删除课件时，结果直接丢弃；但解析接口可能刚把课件
+                    // 写进了智能体内存索引，需要再通知一次清理，避免已删除课件仍能被检索到。
+                    log.info("课件 {} 已删除或不存在，忽略本次解析回写并清理智能体索引", event.coursewareId());
+                    clearStaleAgentIndex(event);
                 }
                 return;
             }
@@ -77,6 +79,15 @@ public class CoursewareParseProcessor {
             persistenceService.applyFailure(event, message);
         } catch (RuntimeException exception) {
             log.error("回写课件 {} 解析失败状态时出错", event.coursewareId(), exception);
+        }
+    }
+
+    private void clearStaleAgentIndex(CoursewareUploadedEvent event) {
+        try {
+            agentClient.removeCourseware(event.coursewareId(), event.userId());
+        } catch (RuntimeException exception) {
+            // 课件已经删除，清理索引失败只记录日志，不在异步线程里继续抛异常。
+            log.warn("课件 {} 已删除但清理智能体索引失败", event.coursewareId(), exception);
         }
     }
 
