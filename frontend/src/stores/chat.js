@@ -27,13 +27,19 @@ export const useChatStore = defineStore('chat', {
   }),
   actions: {
     setActiveCourseware(courseware) {
-      this.activeCourseware = courseware
-        ? {
-            id: courseware.id,
-            fileName: courseware.fileName || courseware.file_name || courseware.title || '',
-            courseName: courseware.courseName || courseware.course_name || '',
-          }
-        : null
+      if (!courseware) {
+        this.activeCourseware = null
+        localStorage.removeItem(ACTIVE_COURSE_KEY)
+        return
+      }
+      const active = {
+        id: courseware.id,
+        fileName: courseware.fileName || courseware.file_name || courseware.title || '',
+        courseName: courseware.courseName || courseware.course_name || '',
+      }
+      const charCount = courseware.charCount ?? courseware.char_count ?? null
+      if (charCount !== null) active.charCount = charCount
+      this.activeCourseware = active
       if (this.activeCourseware) {
         localStorage.setItem(ACTIVE_COURSE_KEY, JSON.stringify(this.activeCourseware))
       } else {

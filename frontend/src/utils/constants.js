@@ -5,6 +5,15 @@ export const POLL_INTERVAL_MS = 2000
 export const MAX_POLL_TIMES = 30
 export const PAGE_SIZE = 10
 export const MAX_PAGE_SIZE = 100
+// 提取到的课件文字少于该值时，提示用户回答范围仅限课件已有内容
+export const LOW_TEXT_CHAR_THRESHOLD = 1000
+
+export function isLowTextCourseware(charCount) {
+  if (charCount === null || charCount === undefined || charCount === '') return false
+  const numeric = Number(charCount)
+  if (!Number.isFinite(numeric) || numeric < 0) return false
+  return numeric < LOW_TEXT_CHAR_THRESHOLD
+}
 
 export const PARSE_STATUS = {
   PARSING: 0,
