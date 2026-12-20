@@ -3,7 +3,7 @@
     <header class="page-head">
       <div>
         <h1 class="page-title">知识图谱</h1>
-        <p class="page-subtitle">按课件小节组织知识点，标注掌握程度与推导关系</p>
+        <p class="page-subtitle">按课件小节生成层级结构，用颜色区分薄弱知识点与尚未涉及的内容</p>
       </div>
       <div class="graph-toolbar">
         <el-select
@@ -28,11 +28,20 @@
       </div>
     </header>
 
+    <div class="graph-guide card" role="note">
+      <el-icon><InfoFilled /></el-icon>
+      <p>
+        <strong>读图指引：</strong>节点来自课件小节标题，连线表示父级包含子级的层级关系，并不代表知识之间的推导或因果关系。
+        点击任意节点可查看所属路径与关联错题，父节点会汇总其下所有子节点的错题。
+        当前掌握度依据已关联的错题记录：存在错题标为“薄弱”，其余标为“未涉及”；“已掌握”预留给后续录入的答题正确记录。
+      </p>
+    </div>
+
     <div v-if="!coursewareLoading && !coursewareOptions.length" class="empty-page card">
       <div class="empty-block">
         <el-icon><Collection /></el-icon>
         <span class="empty-title">还没有可用于生成图谱的课件</span>
-        <span class="empty-desc">先上传并解析一份课件，系统会根据课件小节生成知识点与掌握度。</span>
+        <span class="empty-desc">先上传一份课件并等待解析完成，系统会提取小节标题作为图谱节点，再结合错题记录标注薄弱点。</span>
         <el-button type="primary" @click="$router.push({ name: 'courseware' })">去上传课件</el-button>
       </div>
     </div>
@@ -55,7 +64,7 @@
           <div v-else-if="!nodes.length" class="empty-block">
             <el-icon><Share /></el-icon>
             <span class="empty-title">这份课件还没有生成知识点</span>
-            <span class="empty-desc">课件解析完成后，系统会按小节标题生成树形知识图谱。</span>
+            <span class="empty-desc">图谱只根据解析出的课件小节标题生成。请确认课件状态为“解析完成”，或回到课件管理重新解析。</span>
           </div>
 
           <template v-else>
@@ -105,9 +114,9 @@
             </div>
 
             <div class="legend" aria-label="掌握度图例">
-              <span><i class="dot mastered" />已掌握</span>
-              <span><i class="dot weak" />薄弱（错过题）</span>
-              <span><i class="dot untouched" />未涉及</span>
+              <span title="预留给后续答题正确记录"><i class="dot mastered" />已掌握</span>
+              <span title="该节点或其子节点存在关联错题"><i class="dot weak" />薄弱（有错题）</span>
+              <span title="该节点及其子节点暂无关联错题"><i class="dot untouched" />未涉及</span>
             </div>
           </template>
         </div>
@@ -138,7 +147,7 @@
           </div>
 
           <div class="detail-section">
-            <span class="detail-label">推导来源</span>
+            <span class="detail-label">所属路径（课件层级，从上级到当前知识点）</span>
             <div class="path-chain">
               <template v-for="(item, index) in ancestorPath" :key="item.id">
                 <span class="path-chip" :class="{ current: String(item.id) === String(selectedNode.id) }">
@@ -169,13 +178,13 @@
           <div class="empty-block small">
             <el-icon><Aim /></el-icon>
             <span class="empty-title">点击任意节点查看详情</span>
-            <span class="empty-desc">这里会展示所属课件、掌握情况、推导来源与关联错题。</span>
+            <span class="empty-desc">这里会展示所属课件、掌握情况、所属路径与关联错题。</span>
           </div>
         </section>
 
         <section class="side-card card mastery-card">
           <div class="side-title-row">
-            <h2 class="section-title">本章掌握度</h2>
+            <h2 class="section-title">本课件掌握度</h2>
             <span class="mastery-total">{{ nodes.length }} 个知识点</span>
           </div>
           <div class="mastery-row">
@@ -203,7 +212,7 @@
             />
           </div>
           <p class="mastery-foot">
-            未涉及 {{ masteryStats.untouched }} 个 · 掌握度根据练习结果更新
+            未涉及 {{ masteryStats.untouched }} 个 · 统计基于当前课件已关联的错题，父节点包含子节点汇总；“已掌握”需后续答题正确记录
           </p>
         </section>
       </aside>
@@ -330,18 +339,22 @@ function masterySentence(node) {
   const total = Number(node.questionCount)
   const wrong = Number(node.wrongCount)
   const accuracy = Number(node.accuracy)
+  const level = normalizeMastery(node.masteryLevel)
+  if (Number.isFinite(total) && total > 0 && level === 1) {
+    const wrongText = Number.isFinite(wrong) ? wrong : total
+    return `关联错题 ${wrongText} 题（含子知识点汇总），已标记为薄弱`
+  }
   if (Number.isFinite(total) && total > 0) {
     const wrongText = Number.isFinite(wrong) ? ` · 错 ${wrong} 题` : ''
     const accuracyText = Number.isFinite(accuracy) ? `（正确率 ${Math.round(accuracy)}%）` : ''
-    return `做过 ${total} 题${wrongText}${accuracyText}`
+    return `关联练习 ${total} 题${wrongText}${accuracyText}`
   }
   if (Number.isFinite(accuracy)) {
     return `正确率 ${Math.round(accuracy)}%`
   }
-  const level = normalizeMastery(node.masteryLevel)
-  if (level === 2) return '已掌握（练习中答对过相关题目）'
-  if (level === 1) return '薄弱（练习中错过相关题目）'
-  return '尚未涉及（还没有练习记录）'
+  if (level === 2) return '已掌握（已有答对记录）'
+  if (level === 1) return '薄弱（该知识点或其子知识点存在关联错题）'
+  return '尚未涉及（该知识点及其子知识点暂无关联错题或答题记录）'
 }
 
 function isEdgeHighlighted(edge) {
@@ -541,6 +554,33 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.graph-guide {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 28px 16px;
+  padding: 12px 16px;
+  color: var(--text-sub);
+  font-size: 12.5px;
+  line-height: 1.7;
+  background: #f5f9ff;
+  border-color: #d9e6fb;
+}
+
+.graph-guide .el-icon {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: var(--primary);
+}
+
+.graph-guide p {
+  margin: 0;
+}
+
+.graph-guide strong {
+  color: var(--text-main);
 }
 
 .empty-page {

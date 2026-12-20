@@ -8,21 +8,25 @@ const md = new MarkdownIt({
   typographer: false,
 })
 
-// 行内公式 $...$（避免误伤 $5 这类金额：两侧不能紧贴数字）
-const inlineMath = /\$(?!\s)([^$\n]+?)(?<!\s)\$/g
+// 旧笔记里可能残留 PDF 私用区字形、替换符或不可见控制字符，渲染前统一清理。
+const UNREADABLE_CHARS = /[\u007f-\u009f\ue000-\uf8ff\ufffd\u{f0000}-\u{ffffd}\u{100000}-\u{10fffd}]/gu
+
+// 行内公式 $...$（忽略转义的 \$，公式内部允许转义字符）
+const inlineMath = /(?<!\\)\$(?!\s)((?:\\.|[^$\n\\])+?)(?<!\s)(?<!\\)\$/g
 // 块级公式 $$...$$
-const blockMath = /\$\$([\s\S]+?)\$\$/g
+const blockMath = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g
 
 function renderMath(tex, displayMode) {
   try {
     return katex.renderToString(tex, {
       displayMode,
-      throwOnError: false,
+      // 解析失败时交给下面的代码分支保留原文，避免 KaTeX 把错误信息混进笔记正文。
+      throwOnError: true,
       strict: false,
       output: 'html',
     })
   } catch {
-    return `<code>${escapeHtml(tex)}</code>`
+    return `<code class="math-fallback">${escapeHtml(tex)}</code>`
   }
 }
 
@@ -56,12 +60,14 @@ function restoreMath(html, placeholders) {
  */
 export function renderMarkdown(source) {
   if (!source) return ''
-  const { text, placeholders } = protectMath(String(source))
+  const normalized = String(source).replace(UNREADABLE_CHARS, '')
+  const { text, placeholders } = protectMath(normalized)
   return restoreMath(md.render(text), placeholders)
 }
 
 export function renderInlineMarkdown(source) {
   if (!source) return ''
-  const { text, placeholders } = protectMath(String(source))
+  const normalized = String(source).replace(UNREADABLE_CHARS, '')
+  const { text, placeholders } = protectMath(normalized)
   return restoreMath(md.renderInline(text), placeholders)
 }
