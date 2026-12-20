@@ -10,20 +10,36 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-# 小节标题特征：1.2 / 一、 / 第一章 / 第 3 部分
+# 小节标题特征：1.2 / 1.2 极限 / 一、 / 第一章 / 第 3 部分
 _HEADING_PREFIX = re.compile(
-    r"^(\d+(\.\d+)*\s*|[一二三四五六七八九十]+[、.．]|第\s*[一二三四五六七八九十\d]+\s*[章节部分讲])"
+    r"^(?:"
+    r"\d+(?:\.\d+)+(?:\s+|、|\.\s*)?"
+    r"|\d+[、.．]\s*"
+    r"|[一二三四五六七八九十]+[、.．]\s*"
+    r"|第\s*[一二三四五六七八九十\d]+\s*(?:章|节|部分|讲)"
+    r")"
 )
+_CJK_CHAR = re.compile(r"[\u4e00-\u9fff]")
+# 无编号的短标题只接受纯中文（可带全角括号、顿号、数字），排除公式与句子碎片。
+_PLAIN_HEADING_TEXT = re.compile(r"^[\u4e00-\u9fff（）()、\d\s]+$")
 
 SECTION_MAX_LENGTH = 128
 
 
 def is_heading(line: str) -> bool:
-    """短、不带句末标点 → 认为是一节的小标题。"""
+    """识别章节编号标题或纯中文短标题，避免公式碎片混进图谱。"""
     line = (line or "").strip()
-    if not line or len(line) > 24 or line.endswith(("。", "；", "！", "？")):
+    if not line or len(line) > 32 or line.endswith(("。", "；", "！", "？")):
         return False
-    return bool(_HEADING_PREFIX.match(line)) or len(line) <= 14
+    match = _HEADING_PREFIX.match(line)
+    if match:
+        rest = line[match.end():]
+        return len(_CJK_CHAR.findall(rest)) >= 2
+    return (
+        len(line) <= 16
+        and len(_CJK_CHAR.findall(line)) >= 4
+        and bool(_PLAIN_HEADING_TEXT.fullmatch(line))
+    )
 
 
 @dataclass(frozen=True)
