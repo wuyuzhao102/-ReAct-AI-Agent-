@@ -30,11 +30,21 @@
 
     <div class="graph-guide card" role="note">
       <el-icon><InfoFilled /></el-icon>
-      <p>
-        <strong>读图指引：</strong>节点来自课件小节标题，连线表示父级包含子级的层级关系，并不代表知识之间的推导或因果关系。
-        点击任意节点可查看所属路径与关联错题，父节点会汇总其下所有子节点的错题。
-        当前掌握度依据已关联的错题记录：存在错题标为“薄弱”，其余标为“未涉及”；“已掌握”预留给后续录入的答题正确记录。
-      </p>
+      <div class="graph-guide-body">
+        <strong>怎么用（3 步）</strong>
+        <ol class="guide-steps">
+          <li><b>选课件</b>：在右上角选择已解析完成的课件，图谱会自动按小节生成；显示没有节点时，回到课件管理重新上传并等待解析完成。</li>
+          <li><b>点节点</b>：点击图上任意节点，右侧会显示所属路径和关联错题。橙色表示该节点或其子节点有错题，灰色表示暂无错题记录。</li>
+          <li><b>开始复习</b>：点右侧“针对此点提问”让 AI 讲解并出题；想让某知识点变成橙色，到“学习档案 → 错题本 → 录入错题”，并选择关联知识点。</li>
+        </ol>
+        <p class="guide-note">
+          连线只表示“上一级包含下一级”，不是因果或推导关系；“已掌握”绿色状态预留给后续答题正确记录。
+        </p>
+        <div class="guide-actions">
+          <el-button size="small" @click="$router.push({ name: 'courseware' })">去课件管理</el-button>
+          <el-button size="small" @click="goToWrongBook">去录入错题</el-button>
+        </div>
+      </div>
     </div>
 
     <div v-if="!coursewareLoading && !coursewareOptions.length" class="empty-page card">
@@ -170,7 +180,7 @@
 
           <div class="side-actions">
             <el-button type="primary" @click="askAboutNode(selectedNode)">针对此点提问</el-button>
-            <el-button :disabled="!relatedConversationId" @click="viewRelatedConversation">查看相关对话</el-button>
+            <el-button v-if="relatedConversationId" @click="viewRelatedConversation">查看相关对话</el-button>
           </div>
         </section>
 
@@ -502,6 +512,10 @@ function viewRelatedConversation() {
   router.push({ name: 'chat', query: { sessionId: String(relatedConversationId.value) } })
 }
 
+function goToWrongBook() {
+  router.push({ name: 'archive', query: { tab: 'wrong' } })
+}
+
 let resizeTimer = null
 function handleResize() {
   if (resizeTimer) clearTimeout(resizeTimer)
@@ -575,12 +589,38 @@ onBeforeUnmount(() => {
   color: var(--primary);
 }
 
-.graph-guide p {
-  margin: 0;
+.graph-guide-body {
+  min-width: 0;
 }
 
 .graph-guide strong {
   color: var(--text-main);
+}
+
+.guide-steps {
+  margin: 6px 0 4px;
+  padding-left: 20px;
+}
+
+.guide-steps li + li {
+  margin-top: 3px;
+}
+
+.guide-steps b {
+  color: var(--text-main);
+}
+
+.guide-note {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .empty-page {
