@@ -21,8 +21,9 @@ import unicodedata
 # 零宽字符与软连字符，肉眼不可见但会污染检索
 _ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
 
-# 控制字符（保留 \n \t）
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# 控制字符（保留 \n \t）；C1 控制字符和私用区字形无法显示，不参与检索。
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_UNREADABLE = re.compile(r"[\ue000-\uf8ff\ufffd\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
 
 # 页码行：— 12 — / - 3 - / 第 3 页 / 第 3 页 / 共 10 页 / Page 3 of 10 / 3/10
 _PAGE_NO_PATTERNS = [
@@ -103,6 +104,7 @@ def clean_text(raw: str) -> str:
 
     text = raw.translate(_ZERO_WIDTH)
     text = _CONTROL.sub("", text)
+    text = _UNREADABLE.sub("", text)
     text = unicodedata.normalize("NFC", text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("\u00a0", " ").replace("\u3000", " ")

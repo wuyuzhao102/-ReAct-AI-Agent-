@@ -10,7 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from app.parsers.extractor import ParseError, _text_from_clx, _text_from_plc, extract_text
+from app.parsers.extractor import (
+    ParseError,
+    _repair_symbol_font_pua,
+    _text_from_clx,
+    _text_from_plc,
+    extract_text,
+)
 
 SAMPLE_DOC = (
     Path(__file__).resolve().parents[2]
@@ -61,6 +67,11 @@ def test_text_from_clx_skips_prc_then_reads_pcdt():
     )
 
     assert _text_from_clx(clx, bytes(word), 0x0409) == "hi"
+
+
+def test_repairs_symbol_font_private_use_glyphs():
+    raw = "\uf065 \uf03c X\uf022\uf065\uf03e\uf0a5"
+    assert _repair_symbol_font_pua(raw) == "ε < X∀ε>∞"
 
 
 def test_extract_text_rejects_corrupt_doc(tmp_path):

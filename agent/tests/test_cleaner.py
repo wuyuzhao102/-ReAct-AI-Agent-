@@ -30,6 +30,12 @@ def test_removes_zero_width_and_control_chars():
     assert "零宽字符" in cleaned
 
 
+def test_removes_unreadable_private_use_and_replacement_chars():
+    raw = "极限\uf065定义\ufffd与\U000f0001说明"
+    cleaned = clean_text(raw)
+    assert cleaned == "极限定义与说明"
+
+
 def test_keeps_list_and_heading_lines_separate():
     raw = "# 第一章 极限\n- 极限定义\n- 两个重要极限"
     cleaned = clean_text(raw)
