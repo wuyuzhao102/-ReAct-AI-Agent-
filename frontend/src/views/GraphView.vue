@@ -35,10 +35,10 @@
         <ol class="guide-steps">
           <li><b>选课件</b>：在右上角选择已解析完成的课件，图谱会自动按小节生成；显示没有节点时，回到课件管理重新上传并等待解析完成。</li>
           <li><b>点节点</b>：点击图上任意节点，右侧会显示所属路径和关联错题。橙色表示该节点或其子节点有错题，灰色表示暂无错题记录。</li>
-          <li><b>开始复习</b>：点右侧“针对此点提问”让 AI 讲解并出题；想让某知识点变成橙色，到“学习档案 → 错题本 → 录入错题”，并选择关联知识点。</li>
+          <li><b>更新状态</b>：复习完成后点右侧“标记已掌握”，节点会变绿；之后若新增该知识点的错题，会自动变回橙色。</li>
         </ol>
         <p class="guide-note">
-          连线只表示“上一级包含下一级”，不是因果或推导关系；“已掌握”绿色状态预留给后续答题正确记录。
+          连线只表示“上一级包含下一级”，不是因果或推导关系；想让知识点变橙，到“学习档案 → 错题本 → 录入错题”并关联知识点。
         </p>
         <div class="guide-actions">
           <el-button size="small" @click="$router.push({ name: 'courseware' })">去课件管理</el-button>
@@ -124,7 +124,7 @@
             </div>
 
             <div class="legend" aria-label="掌握度图例">
-              <span title="预留给后续答题正确记录"><i class="dot mastered" />已掌握</span>
+              <span title="手动标记为已掌握"><i class="dot mastered" />已掌握</span>
               <span title="该节点或其子节点存在关联错题"><i class="dot weak" />薄弱（有错题）</span>
               <span title="该节点及其子节点暂无关联错题"><i class="dot untouched" />未涉及</span>
             </div>
@@ -180,6 +180,22 @@
 
           <div class="side-actions">
             <el-button type="primary" @click="askAboutNode(selectedNode)">针对此点提问</el-button>
+            <el-button
+              v-if="normalizeMastery(selectedNode.masteryLevel) === 2"
+              :loading="masterySaving"
+              @click="toggleMastery(selectedNode)"
+            >
+              取消已掌握
+            </el-button>
+            <el-button
+              v-else
+              type="success"
+              plain
+              :loading="masterySaving"
+              @click="toggleMastery(selectedNode)"
+            >
+              标记已掌握
+            </el-button>
             <el-button v-if="relatedConversationId" @click="viewRelatedConversation">查看相关对话</el-button>
           </div>
         </section>
@@ -222,7 +238,7 @@
             />
           </div>
           <p class="mastery-foot">
-            未涉及 {{ masteryStats.untouched }} 个 · 统计基于当前课件已关联的错题，父节点包含子节点汇总；“已掌握”需后续答题正确记录
+            未涉及 {{ masteryStats.untouched }} 个 · 绿色为手动标记的“已掌握”，新增关联错题后会重新记为薄弱
           </p>
         </section>
       </aside>
@@ -235,8 +251,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import StatusTag from '../components/StatusTag.vue'
-import { listKnowledgeNodes } from '../api/graph'
+import { listKnowledgeNodes, updateKnowledgeNodeMastery } from '../api/graph'
 import { listCourseware } from '../api/courseware'
+import { showError } from '../api/http'
 import { useChatStore } from '../stores/chat'
 import { MASTERY_META, MAX_PAGE_SIZE, normalizeMastery, normalizeParseStatus, PARSE_STATUS } from '../utils/constants'
 import { normalizeCourseware, normalizeKnowledgeNode, pickList } from '../utils/normalize'
@@ -256,6 +273,7 @@ const nodes = ref([])
 const loading = ref(false)
 const loadError = ref('')
 const selectedNodeId = ref(null)
+const masterySaving = ref(false)
 const scale = ref(1)
 const viewportRef = ref(null)
 
@@ -350,6 +368,12 @@ function masterySentence(node) {
   const wrong = Number(node.wrongCount)
   const accuracy = Number(node.accuracy)
   const level = normalizeMastery(node.masteryLevel)
+  if (level === 2) {
+    const wrongCount = Number.isFinite(wrong) ? wrong : 0
+    return wrongCount > 0
+      ? `已手动标记为掌握（仍保留 ${wrongCount} 道历史错题记录）`
+      : '已手动标记为掌握'
+  }
   if (Number.isFinite(total) && total > 0 && level === 1) {
     const wrongText = Number.isFinite(wrong) ? wrong : total
     return `关联错题 ${wrongText} 题（含子知识点汇总），已标记为薄弱`
@@ -362,7 +386,6 @@ function masterySentence(node) {
   if (Number.isFinite(accuracy)) {
     return `正确率 ${Math.round(accuracy)}%`
   }
-  if (level === 2) return '已掌握（已有答对记录）'
   if (level === 1) return '薄弱（该知识点或其子知识点存在关联错题）'
   return '尚未涉及（该知识点及其子知识点暂无关联错题或答题记录）'
 }
@@ -502,6 +525,22 @@ function askAboutNode(node) {
   const question = `请结合我的课件，讲解「${node.name}」这个知识点，并给我出 3 道配套练习题。`
   chatStore.setPrefillQuestion(question)
   router.push({ name: 'chat', query: { coursewareId: selectedCoursewareId.value, prefill: question } })
+}
+
+async function toggleMastery(node) {
+  if (!node || masterySaving.value) return
+  const nextMastered = normalizeMastery(node.masteryLevel) !== 2
+  masterySaving.value = true
+  try {
+    await updateKnowledgeNodeMastery(node.id, nextMastered)
+    await loadNodes()
+    selectedNodeId.value = node.id
+    ElMessage.success(nextMastered ? '已标记为已掌握' : '已取消已掌握')
+  } catch (error) {
+    showError(error, '更新掌握状态失败，请稍后重试')
+  } finally {
+    masterySaving.value = false
+  }
 }
 
 function viewRelatedConversation() {
