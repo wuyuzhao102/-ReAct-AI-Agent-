@@ -1,6 +1,8 @@
 package com.coursemate.courseware.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.coursemate.archive.entity.WrongQuestion;
+import com.coursemate.archive.mapper.WrongQuestionMapper;
 import com.coursemate.common.util.FileNameUtil;
 import com.coursemate.courseware.entity.Courseware;
 import com.coursemate.courseware.entity.CoursewareText;
@@ -37,13 +39,16 @@ public class CoursewareParsePersistenceService {
     private final CoursewareMapper coursewareMapper;
     private final CoursewareTextMapper coursewareTextMapper;
     private final KnowledgeNodeMapper knowledgeNodeMapper;
+    private final WrongQuestionMapper wrongQuestionMapper;
 
     public CoursewareParsePersistenceService(CoursewareMapper coursewareMapper,
                                              CoursewareTextMapper coursewareTextMapper,
-                                             KnowledgeNodeMapper knowledgeNodeMapper) {
+                                             KnowledgeNodeMapper knowledgeNodeMapper,
+                                             WrongQuestionMapper wrongQuestionMapper) {
         this.coursewareMapper = coursewareMapper;
         this.coursewareTextMapper = coursewareTextMapper;
         this.knowledgeNodeMapper = knowledgeNodeMapper;
+        this.wrongQuestionMapper = wrongQuestionMapper;
     }
 
     /**
@@ -158,6 +163,19 @@ public class CoursewareParsePersistenceService {
             child.setMasteryLevel(0);
             child.setAccuracy(null);
             knowledgeNodeMapper.insert(child);
+        }
+
+        // 重新解析可能修正旧版分节产生的噪声节点：错题先归回根节点，再删除失效小节。
+        for (KnowledgeNode node : existing) {
+            if (rootId == null || !rootId.equals(node.getParentId()) || node.getId() == null
+                    || node.getName() == null || sectionNames.contains(node.getName())) {
+                continue;
+            }
+            wrongQuestionMapper.update(null, Wrappers.<WrongQuestion>lambdaUpdate()
+                    .eq(WrongQuestion::getCoursewareId, event.coursewareId())
+                    .eq(WrongQuestion::getKnowledgeNodeId, node.getId())
+                    .set(WrongQuestion::getKnowledgeNodeId, rootId));
+            knowledgeNodeMapper.deleteById(node.getId());
         }
     }
 

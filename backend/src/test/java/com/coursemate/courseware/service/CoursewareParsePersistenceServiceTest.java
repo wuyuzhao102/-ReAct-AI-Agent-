@@ -2,6 +2,8 @@ package com.coursemate.courseware.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.coursemate.archive.entity.WrongQuestion;
+import com.coursemate.archive.mapper.WrongQuestionMapper;
 import com.coursemate.courseware.entity.Courseware;
 import com.coursemate.courseware.entity.CoursewareText;
 import com.coursemate.courseware.event.CoursewareUploadedEvent;
@@ -47,6 +49,9 @@ class CoursewareParsePersistenceServiceTest {
     @Mock
     private KnowledgeNodeMapper knowledgeNodeMapper;
 
+    @Mock
+    private WrongQuestionMapper wrongQuestionMapper;
+
     private CoursewareParsePersistenceService service;
 
     @BeforeAll
@@ -55,12 +60,13 @@ class CoursewareParsePersistenceServiceTest {
         TableInfoHelper.initTableInfo(assistant, Courseware.class);
         TableInfoHelper.initTableInfo(assistant, CoursewareText.class);
         TableInfoHelper.initTableInfo(assistant, KnowledgeNode.class);
+        TableInfoHelper.initTableInfo(assistant, WrongQuestion.class);
     }
 
     @BeforeEach
     void setUp() {
         service = new CoursewareParsePersistenceService(
-                coursewareMapper, coursewareTextMapper, knowledgeNodeMapper);
+                coursewareMapper, coursewareTextMapper, knowledgeNodeMapper, wrongQuestionMapper);
     }
 
     @Test
@@ -172,5 +178,30 @@ class CoursewareParsePersistenceServiceTest {
         assertEquals("新小节", inserted.getValue().getName());
         assertEquals(100L, inserted.getValue().getParentId());
         verify(knowledgeNodeMapper, never()).deleteById(any(Long.class));
+    }
+
+    @Test
+    void reparseMovesWrongQuestionsThenDeletesStaleSectionNodes() {
+        when(coursewareMapper.update(isNull(), any())).thenReturn(1);
+        KnowledgeNode root = new KnowledgeNode();
+        root.setId(100L);
+        root.setCoursewareId(10L);
+        root.setName("高等数学");
+        root.setParentId(null);
+        KnowledgeNode stale = new KnowledgeNode();
+        stale.setId(101L);
+        stale.setCoursewareId(10L);
+        stale.setName("lim 𝑥→+∞");
+        stale.setParentId(100L);
+        when(knowledgeNodeMapper.selectByCoursewareId(10L)).thenReturn(List.of(root, stale));
+        AgentParseResponse response = new AgentParseResponse(
+                10L, 1, null, 100, true, true, List.of("1.1 极限的定义"), List.of());
+
+        service.applySuccess(
+                new CoursewareUploadedEvent(10L, 1L, "1/uuid.pdf", "高数.pdf", "高等数学"), response);
+
+        verify(wrongQuestionMapper).update(isNull(), any());
+        verify(knowledgeNodeMapper).deleteById(101L);
+        verify(knowledgeNodeMapper).insert(any(KnowledgeNode.class));
     }
 }
