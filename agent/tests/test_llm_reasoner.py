@@ -108,6 +108,13 @@ def test_tool_list_in_prompt_comes_from_registry():
     assert "返回最多几个段落" in prompt  # 来自 courseware 工具自己的 Schema 描述
 
 
+def test_prompt_guides_full_text_and_missing_coverage():
+    prompt = build_system_prompt(_box())
+    assert "全文" in prompt
+    assert "未覆盖" in prompt
+    assert "小节名" in prompt
+
+
 # ---------------- 解析 ----------------
 def test_final_answer_accepts_fenced_json():
     content = (

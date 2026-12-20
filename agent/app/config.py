@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     # 实测（DeepSeek，5 次）平均约 5.2s、最大约 7.4s，默认取 30s 留出波动余量
     agent_timeout_seconds: int = 30
 
+    # ---------- 课件检索 ----------
+    # 课件文本不超过该字数时，检索工具直接返回全文，避免小课件只靠少量关键词命中
+    small_courseware_max_chars: int = 8000
+    # 检索结果放进上下文的总字数上限（含多个相关段落 / 全文）
+    search_max_context_chars: int = 12000
+
     # ---------- 课件文件 ----------
     # 课件原文件存放根目录；与 Java 服务的 app.upload.root 指向同一目录
     upload_root: str = "uploads"

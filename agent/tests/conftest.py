@@ -6,6 +6,14 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _isolate_local_dotenv(monkeypatch):
+    """本地 .env 可能配置了真实 Key；测试默认从“未配置 Key”的规则模式开始。"""
+    import app.main as main
+
+    monkeypatch.setattr(main.settings, "llm_api_key", "")
+
+
+@pytest.fixture(autouse=True)
 def _isolate_backend_sync(monkeypatch):
     import app.main as main
     from app.store import backend_sync
