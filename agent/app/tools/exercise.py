@@ -41,13 +41,16 @@ def _strip_retrieval_wrapper(context: str) -> str:
 @tool(
     name="习题生成",
     description=(
-        "基于给定的课件原文生成配套练习题与参考答案。"
-        "调用前应先用课件检索工具拿到可信的课件内容，把原文放进 context。"
+        "基于最近一次课件检索结果生成配套练习题与参考答案。"
+        "调用前应先用课件检索工具拿到可信的课件内容；context 留空即可，由系统自动填入。"
     ),
     parameters={
         "type": "object",
         "properties": {
-            "context": {"type": "string", "description": "课件原文（通常是上一步检索到的内容）"},
+            "context": {
+                "type": "string",
+                "description": "课件原文；留空时自动使用最近一次「课件检索」结果，请勿重复复制长文本",
+            },
             "count": {"type": "integer", "description": "出题数量，默认 3", "default": 3},
             "difficulty": {
                 "type": "string",
@@ -56,10 +59,10 @@ def _strip_retrieval_wrapper(context: str) -> str:
                 "default": "medium",
             },
         },
-        "required": ["context"],
+        "required": [],
     },
 )
-def generate_exercises(context: str, count: int = 3, difficulty: str = "medium") -> str:
+def generate_exercises(context: str = "", count: int = 3, difficulty: str = "medium") -> str:
     context = _strip_retrieval_wrapper(context or "").strip()
     if not context:
         return "没有提供课件原文，无法出题。请先调用课件检索工具取得内容。"

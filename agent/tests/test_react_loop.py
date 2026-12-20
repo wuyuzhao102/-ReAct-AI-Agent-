@@ -60,6 +60,22 @@ def test_rule_reasoner_completes_full_chain():
     assert result.archive.title.startswith("复习资料：")
     assert "等待业务层保存" in result.answer
     assert "已归档：" not in result.answer
+    assert len(result.answer) < 2500
+
+
+def test_exercise_reuses_latest_search_when_model_omits_context():
+    reasoner = ScriptedReasoner(
+        [
+            StepDecision(thought="先检索", action="课件检索", action_input={"keyword": "极限"}),
+            StepDecision(thought="出题", action="习题生成", action_input={"count": 1}),
+            StepDecision(thought="完成", final_answer="已给出练习"),
+        ]
+    )
+
+    result = _agent(reasoner).run("帮我梳理重点并出题")
+
+    assert "练习题" in result.trace[1].observation
+    assert "没有提供课件原文" not in result.trace[1].observation
 
 
 def test_rule_reasoner_adds_plan_when_exam_date_given():

@@ -131,6 +131,11 @@ class RuleBasedReasoner:
         return "\n\n---\n\n".join(parts)
 
     @staticmethod
+    def _shorten(text: str, limit: int) -> str:
+        value = (text or "").strip()
+        return value if len(value) <= limit else value[:limit].rstrip() + "…"
+
+    @staticmethod
     def _no_hit_answer(question: str, observation: str, plan_observation: str = "") -> str:
         detail = (observation or "").strip()
         if len(detail) > 1200:
@@ -169,16 +174,16 @@ class RuleBasedReasoner:
         blocks = [f"## 关于「{question[:40]}」的复习资料", ""]
 
         if search_obs:
-            blocks += ["### 一、课件里的依据", search_obs, ""]
+            blocks += ["### 一、课件里的依据", self._shorten(search_obs, 700), ""]
         if exercise_obs:
-            blocks += ["### 二、配套练习", exercise_obs, ""]
+            blocks += ["### 二、配套练习", self._shorten(exercise_obs, 400), ""]
         if plan_obs:
-            blocks += ["### 三、备考计划", plan_obs, ""]
+            blocks += ["### 三、备考计划", self._shorten(plan_obs, 400), ""]
         if archive_obs:
             blocks += ["### 四、归档", f"> {archive_obs}", ""]
 
         blocks.append(
-            "> 🤖 当前由**规则引擎**驱动（未接入大模型）。接入后会基于课件原文生成"
-            "更完整的讲解、解析与个性化建议。"
+            "> 当前由规则引擎兜底，以上为课件检索与练习的简要摘录；"
+            "完整整理请稍后重试，或检查大模型配置与服务状态。"
         )
         return "\n".join(blocks)

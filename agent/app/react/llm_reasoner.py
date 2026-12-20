@@ -53,9 +53,11 @@ SYSTEM_PROMPT_HEADER = (
     "3. 第一次检索没有命中或信息不足时，可换用更具体的关键词再调用一次「课件检索」；"
     "仍不足时如实说明课件未覆盖该问题，并列出检索结果中给出的已覆盖小节，"
     "建议学生补充上传对应课件，严禁凭记忆补编；\n"
-    "4. 调用「习题生成」时，把检索到的课件原文放进 context 参数；\n"
+    "4. 调用「习题生成」时，context 留空即可，系统会自动填入最近一次「课件检索」结果；"
+    "不要把检索原文复制进 action_input，避免 JSON 过长被截断；\n"
     "5. 资料已经足够回答时，直接给出 final_answer，不要重复调用同一个工具；\n"
-    "6. final_answer 使用 Markdown，引用课件内容时注明《课件名》；检索结果带小节时同时注明小节名。\n"
+    "6. final_answer 使用 Markdown，直接给出整理后的重点，不要复述检索工具的“找到以下课件原文”、"
+    "【编号】、小节目录或思考轨迹；引用课件内容时注明《课件名》，检索结果带小节时同时注明小节名。\n"
 )
 
 
@@ -161,6 +163,24 @@ def build_history_text(question: str, trace: list[TraceStep], step: int) -> str:
     return "\n\n".join(parts)
 
 
+_INVALID_JSON_ESCAPE = re.compile(r'\\(?!["\\/bfnrtu])')
+
+
+def _loads_json_object(text: str) -> dict[str, Any]:
+    """解析模型输出的对象；容忍字符串内裸换行和未转义的 Markdown/LaTeX 反斜杠。"""
+    try:
+        return json.loads(text, strict=False)
+    except json.JSONDecodeError as first_error:
+        # 合法 JSON 转义保持不变；只把 \cdot、\frac 这类非法转义补成双反斜杠后重试。
+        repaired = _INVALID_JSON_ESCAPE.sub(r"\\\\", text)
+        if repaired == text:
+            raise first_error
+        try:
+            return json.loads(repaired, strict=False)
+        except json.JSONDecodeError:
+            raise first_error from None
+
+
 def extract_json_object(text: str) -> dict[str, Any]:
     """从模型输出里取出 JSON 对象，容忍 ```json 代码块和前后多余文字。"""
     cleaned = (text or "").strip()
@@ -168,13 +188,13 @@ def extract_json_object(text: str) -> dict[str, Any]:
     if fence:
         cleaned = fence.group(1).strip()
     try:
-        data = json.loads(cleaned)
+        data = _loads_json_object(cleaned)
     except json.JSONDecodeError:
         start, end = cleaned.find("{"), cleaned.rfind("}")
         if start < 0 or end <= start:
             raise ValueError("大模型输出中没有 JSON 对象") from None
         try:
-            data = json.loads(cleaned[start : end + 1])
+            data = _loads_json_object(cleaned[start : end + 1])
         except json.JSONDecodeError as exc:
             raise ValueError("大模型输出的 JSON 无法解析") from exc
     if not isinstance(data, dict):
@@ -331,6 +351,8 @@ class LLMReasoner:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "stream": False,
+            # 强制返回合法 JSON，避免长回答中的换行、反斜杠或引号导致解析失败后整段降级。
+            "response_format": {"type": "json_object"},
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -342,9 +364,13 @@ class LLMReasoner:
             data = response.json()
 
         try:
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+            finish_reason = choice.get("finish_reason")
         except (KeyError, IndexError, TypeError) as exc:
             raise ValueError("大模型返回格式不符合 OpenAI 兼容协议") from exc
+        if finish_reason == "length":
+            raise ValueError("大模型输出达到 max_tokens 上限，JSON 被截断")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("大模型返回了空内容")
         return content

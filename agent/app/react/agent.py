@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
+from dataclasses import replace
 
 from app.react.reasoner import Reasoner
 from app.react.types import StepDecision
@@ -83,6 +84,9 @@ class ReActAgent:
                     archive=self.toolbox.archive_draft,
                 )
 
+            # 出题统一复用本轮最近一次检索结果，模型无需把上万字课件复制进 action_input。
+            decision = self._attach_retrieved_context(decision, trace)
+
             # 安全阀 2：先查重再执行，重复的那次不真正调用工具（避免重复归档等副作用）
             key = self._signature(decision)
             if key in seen:
@@ -133,6 +137,27 @@ class ReActAgent:
         return self._abort(f"已达到最大思考轮次（{self.max_steps} 轮）。", trace)
 
     # ---------------- 内部方法 ----------------
+    @staticmethod
+    def _attach_retrieved_context(
+        decision: StepDecision, trace: list[TraceStep]
+    ) -> StepDecision:
+        """习题生成自动带入最近的课件检索结果，避免模型复述长文本撑爆 JSON。"""
+        if decision.action != "习题生成":
+            return decision
+        search_observation = next(
+            (
+                item.observation
+                for item in reversed(trace)
+                if item.action == "课件检索" and item.observation
+            ),
+            "",
+        )
+        if not search_observation or search_observation.lstrip().startswith("未在课件中找到"):
+            return decision
+        payload = dict(decision.action_input or {})
+        payload["context"] = search_observation
+        return replace(decision, action_input=payload)
+
     def _execute(self, decision: StepDecision) -> tuple[str, bool]:
         """执行工具，返回 (observation, 是否失败)；失败作为观察结果反馈给模型，不抛异常。"""
         if not decision.action:
@@ -162,14 +187,23 @@ class ReActAgent:
         return f"已达到单次对话超时上限（{self.timeout_seconds:g} 秒），已中止。"
 
     @staticmethod
+    def _shorten(text: str, limit: int) -> str:
+        value = (text or "").strip()
+        return value if len(value) <= limit else value[:limit].rstrip() + "…"
+
+    @staticmethod
     def _signature(decision: StepDecision) -> str:
         body = json.dumps(decision.action_input or {}, ensure_ascii=False, sort_keys=True)
         return f"{decision.action}::{body}"
 
     def _abort(self, reason: str, trace: list[TraceStep]) -> ChatResponse:
-        collected = [t.observation for t in trace if t.observation and len(t.observation) > 20]
-        body = "\n\n---\n\n".join(collected) if collected else "（没有可用的中间结果）"
-        answer = f"### ⚠️ 本次回答未完成\n\n{reason}\n\n以下是已经拿到的内容：\n\n{body}"
+        collected = [
+            self._shorten(t.observation, 400)
+            for t in trace
+            if t.observation and len(t.observation) > 20
+        ]
+        body = "\n\n---\n\n".join(collected[:3]) if collected else "（没有可用的中间结果）"
+        answer = f"### ⚠️ 本次回答未完成\n\n{reason}\n\n以下为已获取内容的简要摘录：\n\n{body}"
         return ChatResponse(
             answer=answer,
             trace=trace,
