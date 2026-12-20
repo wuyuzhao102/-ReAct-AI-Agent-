@@ -1,11 +1,13 @@
 package com.coursemate.graph.service.impl;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.coursemate.archive.entity.WrongQuestion;
 import com.coursemate.archive.mapper.WrongQuestionMapper;
 import com.coursemate.common.exception.BizException;
 import com.coursemate.common.exception.ErrorCode;
 import com.coursemate.courseware.entity.Courseware;
 import com.coursemate.courseware.mapper.CoursewareMapper;
+import com.coursemate.graph.entity.KnowledgeNode;
 import com.coursemate.graph.mapper.KnowledgeNodeMapper;
 import com.coursemate.graph.service.GraphService;
 import com.coursemate.graph.vo.GraphNodesVO;
@@ -83,6 +85,42 @@ public class GraphServiceImpl implements GraphService {
         return new GraphNodesVO(nodes, nodes.size());
     }
 
+    @Override
+    public KnowledgeNodeVO updateMastery(Long userId, Long nodeId, boolean mastered) {
+        if (userId == null) {
+            throw new BizException(ErrorCode.UNAUTHORIZED);
+        }
+        if (nodeId == null || nodeId <= 0) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "知识点编号不合法");
+        }
+        KnowledgeNode node = knowledgeNodeMapper.selectById(nodeId);
+        if (node == null || node.getCoursewareId() == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "知识点不存在或无权访问");
+        }
+        Courseware courseware = coursewareMapper.selectById(node.getCoursewareId());
+        if (courseware == null || !userId.equals(courseware.getUserId())) {
+            throw new BizException(ErrorCode.NOT_FOUND, "知识点不存在或无权访问");
+        }
+
+        int level = mastered ? 2 : 0;
+        BigDecimal accuracy = mastered ? new BigDecimal("100.00") : null;
+        // Lambda update 显式 set null，取消已掌握时才能一并清掉原正确率。
+        knowledgeNodeMapper.update(null, Wrappers.<KnowledgeNode>lambdaUpdate()
+                .eq(KnowledgeNode::getId, nodeId)
+                .set(KnowledgeNode::getMasteryLevel, level)
+                .set(KnowledgeNode::getAccuracy, accuracy));
+
+        KnowledgeNodeVO vo = new KnowledgeNodeVO();
+        vo.setId(node.getId());
+        vo.setCoursewareId(node.getCoursewareId());
+        vo.setCoursewareName(courseware.getFileName());
+        vo.setName(node.getName());
+        vo.setParentId(node.getParentId());
+        vo.setMasteryLevel(level);
+        vo.setAccuracy(accuracy);
+        return vo;
+    }
+
     /**
      * 后序遍历节点树，子节点的错题向上汇总；以 visited 防止异常数据形成环时无限递归。
      */
@@ -112,9 +150,13 @@ public class GraphServiceImpl implements GraphService {
         node.setWrongCount(all.size());
         node.setWrongQuestions(all.stream().map(GraphServiceImpl::formatWrongQuestion).toList());
         if (!all.isEmpty()) {
-            // 当前只有错题录入数据，没有“答对”记录，因此有错题的知识点判定为薄弱、正确率记 0。
-            node.setMasteryLevel(1);
-            node.setAccuracy(BigDecimal.ZERO.setScale(2));
+            // 手动标记“已掌握”优先展开展示；后续新增错题会把该节点重新写回薄弱。
+            if (!Integer.valueOf(2).equals(node.getMasteryLevel())) {
+                node.setMasteryLevel(1);
+                node.setAccuracy(BigDecimal.ZERO.setScale(2));
+            } else if (node.getAccuracy() == null) {
+                node.setAccuracy(new BigDecimal("100.00"));
+            }
         } else if (node.getMasteryLevel() == null) {
             node.setMasteryLevel(0);
         }
