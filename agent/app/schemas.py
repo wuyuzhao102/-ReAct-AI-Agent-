@@ -13,6 +13,8 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.answer_sources import SOURCE_UNKNOWN
+
 
 class TraceStep(BaseModel):
     """ReAct 循环的一步：思考 → 行动 → 观察。
@@ -21,12 +23,17 @@ class TraceStep(BaseModel):
     体现"可解释的智能体"。
     """
 
-    model_config = ConfigDict(title="思考轨迹")
+    model_config = ConfigDict(title="思考轨迹", populate_by_name=True)
 
     step: int = Field(description="第几轮思考，从 1 开始")
     thought: str = Field(default="", description="思考：模型这一轮在想什么")
     action: str | None = Field(default=None, description="行动：调用了哪个工具")
     observation: str | None = Field(default=None, description="观察：工具返回了什么")
+    source_type: str | None = Field(
+        default=None,
+        alias="sourceType",
+        description="仅最终步骤标注：本条回答的来源类型（courseware / courseware_plus_general / general_knowledge / none）",
+    )
 
 
 class HistoryMessage(BaseModel):
@@ -67,7 +74,7 @@ class ArchiveDraft(BaseModel):
 class ChatResponse(BaseModel):
     """智能体的回复。answer 为 Markdown 文本，前端负责渲染富文本与公式。"""
 
-    model_config = ConfigDict(title="对话响应")
+    model_config = ConfigDict(title="对话响应", populate_by_name=True)
 
     answer: str = Field(description="Markdown 格式的回答")
     trace: list[TraceStep] = Field(default_factory=list, description="ReAct 思考轨迹")
@@ -75,6 +82,11 @@ class ChatResponse(BaseModel):
     archive: ArchiveDraft | None = Field(
         default=None,
         description="待 Java 业务层保存的归档草稿；真实编号或失败原因由业务层回填到 trace",
+    )
+    answer_source: str = Field(
+        default=SOURCE_UNKNOWN,
+        alias="answerSource",
+        description="回答来源类型：courseware（仅课件）/ courseware_plus_general（课件+通用知识补充）/ general_knowledge（通用知识补充）/ none（仅说明课件未覆盖）/ unknown（未判定）",
     )
 
 

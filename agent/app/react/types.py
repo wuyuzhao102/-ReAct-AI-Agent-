@@ -14,6 +14,8 @@ class StepDecision:
     action: str | None = None
     action_input: dict[str, Any] = field(default_factory=dict)
     final_answer: str | None = None
+    # 仅最终回答需要：来源枚举（courseware / courseware_plus_general / general_knowledge / none）
+    source_type: str | None = None
 
     @property
     def is_final(self) -> bool:

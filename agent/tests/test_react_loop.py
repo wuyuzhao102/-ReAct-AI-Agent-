@@ -88,6 +88,30 @@ def test_rule_reasoner_adds_plan_when_exam_date_given():
     assert "备考计划" in result.answer
 
 
+def test_rule_reasoner_summarizes_courseware_for_overview_question():
+    """没有大模型时，“帮我梳理这份课件的重点”也要给出原文要点。"""
+    result = _agent(RuleBasedReasoner()).run("帮我梳理这份课件的重点")
+
+    actions = [t.action for t in result.trace if t.action]
+    assert result.finished is True
+    assert actions == ["课件检索"]
+    assert "重点梳理" in result.answer
+    assert "1.1 极限的定义" in result.answer
+    assert "未在当前课件中找到" not in result.answer
+    assert "未在课件中找到" not in result.trace[0].observation
+
+
+def test_rule_reasoner_handles_generic_exercise_request():
+    """“根据课件内容出 3 道练习题”不含知识点，也要基于整份课件继续出题。"""
+    result = _agent(RuleBasedReasoner()).run("根据课件内容出 3 道练习题")
+
+    actions = [t.action for t in result.trace if t.action]
+    assert result.finished is True
+    assert "习题生成" in actions
+    assert "未在当前课件中找到" not in result.answer
+    assert "未在课件中找到" not in result.trace[0].observation
+
+
 def test_rule_reasoner_stops_when_courseware_not_found():
     """检索未命中时不生成空习题、不归档空笔记，直接说明课件未覆盖。"""
     store.clear()

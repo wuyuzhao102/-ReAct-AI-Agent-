@@ -27,6 +27,7 @@ from typing import Any
 
 import httpx
 
+from app.answer_sources import normalize_source_type, resolve_final_answer
 from app.react.reasoner import Reasoner, RuleBasedReasoner
 from app.react.types import StepDecision
 from app.schemas import TraceStep
@@ -47,17 +48,28 @@ SYSTEM_PROMPT_HEADER = (
     "你是 CourseMate 课程学习助手的 ReAct 决策器。"
     "你需要根据学生的提问和已经执行过的步骤，判断下一步是调用工具，还是给出最终回答。\n\n"
     "【硬性要求】\n"
-    "1. 涉及课程内容时，必须先调用「课件检索」取得学生课件的原文，再基于原文回答，禁止凭记忆编造；\n"
+    "1. 涉及课程内容时，必须先调用「课件检索」取得学生课件的原文；课件是课程内容的首选依据，"
+    "引用课件内容时注明《课件名》（有小节名时一并注明）。禁止把通用知识伪装成课件出处；\n"
     "2. 课件检索在课件内容较少时会返回整份全文，较长时会返回相关小节的段落；"
-    "请充分利用检索结果中与问题相关的全部内容，不要只看第一条或第一段；\n"
-    "3. 第一次检索没有命中或信息不足时，可换用更具体的关键词再调用一次「课件检索」；"
-    "仍不足时如实说明课件未覆盖该问题，并列出检索结果中给出的已覆盖小节，"
-    "建议学生补充上传对应课件，严禁凭记忆补编；\n"
+    "学生要梳理整份课件的重点、总结章节或直接要练习题而未点名知识点时，"
+    "检索会返回整份课件的结构总览和各小节代表段落，请据此完整整理，"
+    "不要因为提问里没有出现课件中的词就判定未覆盖；请充分利用检索结果中与问题相关的全部内容，不要只看第一条或第一段；\n"
+    "3. 检索未命中或信息不足时先换更具体的关键词再试一次，再按问题类型处理：\n"
+    "   · 作业、考试、试题、答案、证明题、计算题等必须依据课件作答的问题：只能使用课件原文，"
+    "课件没有覆盖时直接说明未覆盖并列出已覆盖小节，不提供通用知识替代的题解；\n"
+    "   · 概念解释、背景、直观理解、举例、拓展等非作业/考试问题：课件覆盖就结合课件，"
+    "课件未覆盖时可以用通用知识补充，但必须明确写出“通用知识补充”，不能冒充课件原文；\n"
     "4. 调用「习题生成」时，context 留空即可，系统会自动填入最近一次「课件检索」结果；"
     "不要把检索原文复制进 action_input，避免 JSON 过长被截断；\n"
-    "5. 资料已经足够回答时，直接给出 final_answer，不要重复调用同一个工具；\n"
+    "5. 资料已经足够回答时，直接给出 final_answer，并同时返回 source_type，不要重复调用同一个工具：\n"
+    '   "courseware" = 只依据课件原文；\n'
+    '   "courseware_plus_general" = 课件原文为主，未覆盖部分用通用知识补充；\n'
+    '   "general_knowledge" = 课件未覆盖，回答使用通用知识补充；\n'
+    '   "none" = 只说明课件未覆盖，没有提供实质答案；\n'
+    "   作业/考试类问题只能使用 courseware 或 none。\n"
     "6. final_answer 使用 Markdown，直接给出整理后的重点，不要复述检索工具的“找到以下课件原文”、"
-    "【编号】、小节目录或思考轨迹；引用课件内容时注明《课件名》，检索结果带小节时同时注明小节名。\n"
+    "【编号】、小节目录或思考轨迹。使用 general_knowledge 或 courseware_plus_general 时，"
+    "在回答开头加引用块说明，例如：> 来源说明：课件未覆盖此问题，以下为通用知识补充。\n"
 )
 
 
@@ -142,7 +154,8 @@ def build_system_prompt(toolbox: ToolBox) -> str:
         + "\n\n【输出格式】\n"
         + "只输出一个 JSON 对象，不要输出任何额外文字，也不要用 Markdown 代码块包裹。\n"
         + '调用工具：{"thought": "本轮思考", "action": "工具名", "action_input": {参数对象}}\n'
-        + '任务完成：{"thought": "本轮思考", "final_answer": "完整的 Markdown 回答"}\n'
+        + '任务完成：{"thought": "本轮思考", "final_answer": "完整的 Markdown 回答", '
+        + '"source_type": "courseware | courseware_plus_general | general_knowledge | none"}\n'
     )
 
 
@@ -211,7 +224,14 @@ def to_decision(payload: dict[str, Any]) -> StepDecision:
 
     answer = payload.get("final_answer")
     if isinstance(answer, str) and answer.strip():
-        return StepDecision(thought=thought, final_answer=answer.strip())
+        raw_source = payload.get("source_type")
+        if raw_source is None:
+            raw_source = payload.get("sourceType")
+        return StepDecision(
+            thought=thought,
+            final_answer=answer.strip(),
+            source_type=normalize_source_type(raw_source),
+        )
 
     action = payload.get("action")
     if isinstance(action, str) and action.strip():
@@ -310,6 +330,11 @@ class LLMReasoner:
                 action="课件检索",
                 action_input={"keyword": question.strip()},
             )
+        if decision.is_final:
+            final_answer, source_type = resolve_final_answer(
+                question, trace, decision.final_answer or "", decision.source_type
+            )
+            return replace(decision, final_answer=final_answer, source_type=source_type)
         return decision
 
     # ---------------- Prompt 组装 ----------------

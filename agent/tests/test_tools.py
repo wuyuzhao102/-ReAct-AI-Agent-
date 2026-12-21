@@ -94,6 +94,43 @@ def test_search_small_courseware_miss_keeps_full_text_for_checking():
     assert "洛必达法则" in out
 
 
+def test_overview_question_returns_whole_course_outline_for_large_courseware():
+    """“梳理这份课件的重点”没有具体关键词，大课件也要返回总览而不是未命中。"""
+    from app.parsers.sections import TextParagraph
+
+    paragraphs = [
+        TextParagraph(
+            seq=i,
+            section=f"1.{i} 第{i}节",
+            content=f"第 {i} 节代表段落：" + "函数极限与连续性的讲解内容。" * 30,
+        )
+        for i in range(1, 26)
+    ]
+    store.add_courseware(
+        2,
+        "高等数学 · 函数极限",
+        "\n\n".join(p.content for p in paragraphs),
+        user_id=1,
+        paragraphs=paragraphs,
+    )
+
+    out = SEARCH_COURSEWARE.run(keyword="帮我梳理这份课件的重点")
+
+    assert "未在课件中找到" not in out
+    assert "结构总览" in out
+    assert "1.1 第1节" in out
+    assert "【1】" in out
+
+
+def test_generic_request_words_are_removed_before_matching():
+    from app.store.memory import query_terms
+
+    assert query_terms("帮我梳理这份课件的重点") == set()
+    terms = query_terms("请帮我解释一下函数的极限")
+    assert {"函数", "极限"} <= terms
+    assert "帮我" not in terms
+
+
 # ---------------- 出题 ----------------
 def test_generate_exercises_produces_questions_and_answers():
     out = GENERATE_EXERCISES.run(context=DOC, count=2, difficulty="easy")

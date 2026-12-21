@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 
+from app.answer_sources import SOURCE_UNKNOWN
 from app.react.reasoner import Reasoner
 from app.react.types import StepDecision
 from app.schemas import ChatResponse, TraceStep
@@ -76,12 +77,19 @@ class ReActAgent:
 
             # 结束：模型给出了最终答案
             if decision.is_final:
-                trace.append(TraceStep(step=step, thought=decision.thought))
+                trace.append(
+                    TraceStep(
+                        step=step,
+                        thought=decision.thought,
+                        source_type=decision.source_type,
+                    )
+                )
                 return ChatResponse(
                     answer=decision.final_answer or "",
                     trace=trace,
                     finished=True,
                     archive=self.toolbox.archive_draft,
+                    answer_source=decision.source_type or SOURCE_UNKNOWN,
                 )
 
             # 出题统一复用本轮最近一次检索结果，模型无需把上万字课件复制进 action_input。
@@ -209,4 +217,5 @@ class ReActAgent:
             trace=trace,
             finished=False,
             archive=self.toolbox.archive_draft,
+            answer_source=SOURCE_UNKNOWN,
         )

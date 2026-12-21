@@ -72,6 +72,22 @@ def test_chat_accepts_java_camel_case_contract():
     assert "已归档" not in archive_step["observation"]
 
 
+def test_chat_reports_answer_source_in_response_and_final_trace_step():
+    """Java / 前端需要拿到明确的回答来源，历史消息中也能从最终步骤追溯。"""
+    payload = {
+        "userId": 1,
+        "sessionId": "sess-source",
+        "coursewareId": 1,
+        "question": "帮我梳理这份课件的重点",
+    }
+    resp = client.post("/agent/chat", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["answerSource"] == "courseware"
+    assert body["trace"][-1]["sourceType"] == "courseware"
+
+
 def test_chat_works_without_courseware_id():
     """coursewareId 可为空：表示在用户全部课件里检索。"""
     payload = {"userId": 2, "sessionId": "sess-0002", "question": "概率论怎么复习"}

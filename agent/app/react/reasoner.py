@@ -14,11 +14,19 @@ from __future__ import annotations
 import re
 from typing import Protocol
 
+from app.answer_sources import SOURCE_COURSEWARE, SOURCE_NONE
 from app.react.types import StepDecision
 from app.schemas import TraceStep
 from app.tools.box import ToolBox
+from app.tools.courseware import is_summary_request
 
 _DATE_RE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})")
+# 检索结果里的段落块：首行是 【编号】《课件名》· 课件 N[ · 小节：xxx]
+_RESULT_BLOCK_HEAD_RE = re.compile(
+    r"^【\d+】《(?P<title>.+?)》· 课件 (?P<id>\d+)(?: · 小节：(?P<section>.+))?$"
+)
+SUMMARY_ENTRY_CHARS = 180
+SUMMARY_MAX_CHARS = 3600
 
 
 class Reasoner(Protocol):
@@ -84,6 +92,16 @@ class RuleBasedReasoner:
             return StepDecision(
                 thought="检索没有命中课件内容，不能继续生成习题或归档，先如实告诉学生课件未覆盖。",
                 final_answer=self._no_hit_answer(question, search_obs, plan_obs),
+                source_type=SOURCE_NONE,
+            )
+
+        # 用户要“梳理这份课件的重点/总结/提纲”时直接按小节整理，不硬塞习题和归档。
+        # 没有大模型也能给出基于原文的要点，不会只回一句“未找到”。
+        if is_summary_request(question):
+            return StepDecision(
+                thought="已拿到课件原文，用户要梳理整份课件的重点，直接按小节整理成回答。",
+                final_answer=self._summary_answer(question, search_obs),
+                source_type=SOURCE_COURSEWARE,
             )
 
         if "习题生成" not in done:
@@ -114,6 +132,7 @@ class RuleBasedReasoner:
         return StepDecision(
             thought="检索、出题、归档都完成了，整理成最终回答。",
             final_answer=self._final_answer(question, trace),
+            source_type=SOURCE_COURSEWARE,
         )
 
     # ---------------- 内部工具 ----------------
@@ -134,6 +153,50 @@ class RuleBasedReasoner:
     def _shorten(text: str, limit: int) -> str:
         value = (text or "").strip()
         return value if len(value) <= limit else value[:limit].rstrip() + "…"
+
+    @classmethod
+    def _summary_answer(cls, question: str, observation: str) -> str:
+        """把检索结果里的原文段落按小节整理成“重点梳理”，不编造课件外内容。"""
+        grouped: dict[tuple[str, str], list[str]] = {}
+        order: list[tuple[str, str]] = []
+        for block in (observation or "").split("\n\n"):
+            block = block.strip()
+            if not block:
+                continue
+            head, _, body = block.partition("\n")
+            match = _RESULT_BLOCK_HEAD_RE.match(head.strip())
+            if not match or not body.strip():
+                continue
+            key = (match.group("title"), (match.group("section") or "").strip())
+            if key not in grouped:
+                grouped[key] = []
+                order.append(key)
+            grouped[key].append(body.strip())
+
+        lines = [f"## 重点梳理：{question.strip()[:40]}", ""]
+        if not order:
+            # 观察结果不是标准段落块时兜底展示原文，至少保留可用信息
+            detail = (observation or "").strip()
+            detail = detail[:SUMMARY_MAX_CHARS] + ("…" if len(detail) > SUMMARY_MAX_CHARS else "")
+            return "\n".join(lines + [detail or "当前课件没有可展示的原文内容。"])
+
+        lines += [
+            "> 以下要点按课件小节顺序整理，内容摘自你上传的课件原文。",
+            "",
+        ]
+        used = sum(len(line) for line in lines)
+        for title, section in order:
+            heading = f"### {section} · 《{title}》" if section else f"### 《{title}》"
+            body = cls._shorten(" ".join(grouped[(title, section)]), SUMMARY_ENTRY_CHARS)
+            entry = f"- {body}"
+            if used + len(heading) + len(entry) > SUMMARY_MAX_CHARS:
+                lines += ["", "> 内容较长，以上为前面的主要小节；需要其余小节时可直接追问小节名称。"]
+                break
+            lines += [heading, entry, ""]
+            used += len(heading) + len(entry)
+
+        lines.append("> 来源：以上均为课件原文摘录，未使用课件之外的知识补充。")
+        return "\n".join(lines)
 
     @staticmethod
     def _no_hit_answer(question: str, observation: str, plan_observation: str = "") -> str:
