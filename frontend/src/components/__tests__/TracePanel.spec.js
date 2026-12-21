@@ -39,6 +39,17 @@ describe('TracePanel', () => {
     expect(wrapper.text()).not.toContain('先检索课件')
   })
 
+  it('展开后显示最终步骤的回答来源', async () => {
+    const sourced = [
+      ...trace,
+      { step: 3, thought: '补充通用知识', sourceType: 'general_knowledge' },
+    ]
+    const wrapper = mount(TracePanel, { props: { trace: sourced }, global })
+    await wrapper.find('.trace-head').trigger('click')
+    expect(wrapper.text()).toContain('回答来源')
+    expect(wrapper.text()).toContain('通用知识补充')
+  })
+
   it('空轨迹提示无步骤', async () => {
     const wrapper = mount(TracePanel, { props: { trace: [] }, global })
     await wrapper.find('.trace-head').trigger('click')

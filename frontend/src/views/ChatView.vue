@@ -116,6 +116,19 @@
         </div>
 
         <div class="composer">
+          <div v-if="messages.length > 0" class="prompt-suggestions" aria-label="推荐提问">
+            <span class="prompt-suggestions-label">试试这样问</span>
+            <button
+              v-for="question in inputSuggestions"
+              :key="question"
+              type="button"
+              class="prompt-chip"
+              :disabled="sending"
+              @click="fillInput(question)"
+            >
+              {{ question }}
+            </button>
+          </div>
           <el-input
             ref="inputRef"
             v-model="inputText"
@@ -129,17 +142,6 @@
             @keydown="handleKeydown"
           />
           <div class="composer-foot">
-            <div class="quick-chips">
-              <button type="button" class="quick-chip" :disabled="sending" @click="sendQuick('请重新生成一组练习题，难度保持中等。')">
-                重新生成练习
-              </button>
-              <button type="button" class="quick-chip" :disabled="sending" @click="sendQuick('请把练习题难度调整为较难，并重新生成 3 道题。')">
-                难度调为「较难」
-              </button>
-              <button type="button" class="quick-chip" :disabled="sending" @click="sendQuick('请把上面这次复习内容整理归档为我的个人笔记。')">
-                导出为笔记
-              </button>
-            </div>
             <div class="send-area">
               <span class="send-hint">Enter 发送 · Shift+Enter 换行</span>
               <el-button type="primary" :loading="sending" :disabled="!inputText.trim()" @click="sendMessage()">
@@ -221,6 +223,7 @@ import { useChatStore } from '../stores/chat'
 import { formatShortTime } from '../utils/format'
 import { normalizeCourseware, normalizeMessage, pickList } from '../utils/normalize'
 import { buildChatRequest, resolveArchiveNote, resolveChatSession } from '../utils/chat'
+import { answerSourceMeta, normalizeAnswerSource, traceAnswerSource } from '../utils/answerSource'
 import { isLowTextCourseware } from '../utils/constants'
 
 const MAX_REACT_STEPS = 8
@@ -263,16 +266,23 @@ const activeCoursewareChars = computed(() => {
 
 const activeLowText = computed(() => isLowTextCourseware(activeCourseware.value?.charCount))
 
-const starterQuestions = computed(() => [
-  '帮我梳理这份课件第一章的重点',
+// 这些问题都能由规则引擎直接兜底回答：整份重点/章节梳理、基于课件出题、
+// 考前速记提纲。避免推荐“重新生成/调整难度”这类依赖上一轮上下文、容易落空的说法。
+const recommendedQuestions = [
+  '帮我梳理这份课件的重点',
+  '这份课件讲了哪些章节和知识点？',
   '根据课件内容出 3 道练习题',
-  '帮我制定考前 7 天复习计划',
-])
+  '帮我整理一份考前速记提纲',
+]
+
+const starterQuestions = computed(() => recommendedQuestions)
+
+const inputSuggestions = computed(() => recommendedQuestions.slice(0, 3))
 
 const followUps = computed(() => [
-  '这个知识点常见的误区有哪些？',
   '再出 3 道同类练习题巩固一下',
   '帮我整理一份考前速记提纲',
+  '这份课件哪些小节是重点？',
 ])
 
 const tools = [
@@ -335,19 +345,8 @@ watch(
   { immediate: true },
 )
 
-function hasCoursewareHit(message) {
-  const trace = Array.isArray(message.trace) ? message.trace : []
-  const search = trace.find((step) => step.action === '课件检索')
-  if (!search?.observation) return false
-  const text = String(search.observation)
-  return !text.includes('未在课件中找到') && !text.includes('未找到') && (text.match(/【\d+】/g) || []).length > 0
-}
-
 function sourceBadge(message) {
-  if (hasCoursewareHit(message)) {
-    return { label: '基于课件原文', tone: 'trusted', icon: 'CircleCheckFilled' }
-  }
-  return { label: '未命中课件原文', tone: 'caution', icon: 'InfoFilled' }
+  return answerSourceMeta(message.answerSource, message.trace)
 }
 
 function archivedNoteId(message) {
@@ -485,6 +484,8 @@ async function sendMessage(text) {
     assistantMessage.content = answer || (finished ? '（智能体返回了空回答，请重试或换一种问法。）' : '')
     assistantMessage.trace = trace
     assistantMessage.finished = finished
+    assistantMessage.answerSource = normalizeAnswerSource(data?.answerSource ?? data?.answer_source)
+      || traceAnswerSource(trace)
     assistantMessage.abortReason = data?.abortReason || data?.reason || data?.abort_reason || ''
     assistantMessage.decisionMode = data?.decisionMode || data?.decision_mode || ''
     assistantMessage.pending = false
@@ -517,11 +518,6 @@ async function sendMessage(text) {
       scrollToBottom()
     }
   }
-}
-
-function sendQuick(text) {
-  if (sending.value) return
-  sendMessage(text)
 }
 
 function retryLastRequest() {
@@ -875,6 +871,16 @@ onBeforeUnmount(() => {
   color: var(--text-sub);
 }
 
+.trust-badge.mixed {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.trust-badge.general {
+  background: var(--warning-light);
+  color: #92400e;
+}
+
 .bubble {
   border-radius: 10px;
   font-size: 13.5px;
@@ -1019,13 +1025,21 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.quick-chips {
+.prompt-suggestions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+  margin-bottom: 8px;
 }
 
-.quick-chip {
+.prompt-suggestions-label {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.prompt-chip {
   padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -1036,12 +1050,12 @@ onBeforeUnmount(() => {
   transition: border-color var(--transition), color var(--transition);
 }
 
-.quick-chip:hover:not(:disabled) {
+.prompt-chip:hover:not(:disabled) {
   border-color: var(--primary);
   color: var(--primary);
 }
 
-.quick-chip:disabled {
+.prompt-chip:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
