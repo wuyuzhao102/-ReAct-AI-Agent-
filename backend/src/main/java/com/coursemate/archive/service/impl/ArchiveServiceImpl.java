@@ -346,7 +346,16 @@ public class ArchiveServiceImpl implements ArchiveService {
                 log.warn("解析消息 {} 的思考轨迹失败", message.getId());
             }
         }
-        return new MessageVO(message.getId(), message.getRole(), message.getContent(), trace, message.getCreatedAt());
+        String answerSource = null;
+        for (int i = trace.size() - 1; i >= 0; i--) {
+            String source = trace.get(i).sourceType();
+            if (source != null && !source.isBlank()) {
+                answerSource = source;
+                break;
+            }
+        }
+        return new MessageVO(message.getId(), message.getRole(), message.getContent(), trace,
+                message.getCreatedAt(), answerSource);
     }
 
     private static void enrichNote(NoteVO note) {

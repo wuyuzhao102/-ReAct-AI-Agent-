@@ -88,7 +88,7 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
                 ? conversation.getSessionId()
                 : String.valueOf(conversation.getId());
         return new ChatResponseVO(answer, trace, agentResponse.finished(), conversation.getId(),
-                responseSessionId, archiveOutcome.noteId());
+                responseSessionId, archiveOutcome.noteId(), agentResponse.answerSource());
     }
 
     @Override
@@ -218,7 +218,8 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
         if (index >= 0) {
             AgentTraceStep step = patched.get(index);
             oldObservation = step.observation();
-            patched.set(index, new AgentTraceStep(step.step(), step.thought(), step.action(), observation));
+            patched.set(index, new AgentTraceStep(step.step(), step.thought(), step.action(), observation,
+                    step.sourceType()));
         } else {
             patched.add(new AgentTraceStep(patched.size() + 1, "业务层保存笔记", ARCHIVE_ACTION, observation));
         }
@@ -235,7 +236,8 @@ public class ChatPersistenceServiceImpl implements ChatPersistenceService {
             String observation = step.observation();
             if (ARCHIVE_ACTION.equals(step.action()) && isFakeSuccess(observation)) {
                 String failure = "归档失败：未收到业务层可保存的归档内容，笔记未保存。";
-                patched.add(new AgentTraceStep(step.step(), step.thought(), step.action(), failure));
+                patched.add(new AgentTraceStep(step.step(), step.thought(), step.action(), failure,
+                        step.sourceType()));
                 patchedAnswer = replaceObservation(patchedAnswer, observation, failure);
             } else {
                 patched.add(step);

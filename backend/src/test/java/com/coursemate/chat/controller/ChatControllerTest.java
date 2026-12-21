@@ -52,7 +52,8 @@ class ChatControllerTest {
     void sendIgnoresUserIdFromBodyAndUsesCurrentUser() throws Exception {
         UserContext.setUserId(7L);
         when(chatService.send(any(ChatRequest.class), eq(7L))).thenReturn(new ChatResponseVO(
-                "回答", List.of(new AgentTraceStep(1, "检索", "课件检索", "命中")), true, 128L, "sess-1"));
+                "回答", List.of(new AgentTraceStep(1, "检索", "课件检索", "命中")), true, 128L, "sess-1",
+                null, "courseware_plus_general"));
 
         mockMvc.perform(post("/api/chat/send")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -64,7 +65,8 @@ class ChatControllerTest {
                 .andExpect(jsonPath("$.data.answer").value("回答"))
                 .andExpect(jsonPath("$.data.trace[0].action").value("课件检索"))
                 .andExpect(jsonPath("$.data.conversationId").value(128))
-                .andExpect(jsonPath("$.data.sessionId").value("sess-1"));
+                .andExpect(jsonPath("$.data.sessionId").value("sess-1"))
+                .andExpect(jsonPath("$.data.answerSource").value("courseware_plus_general"));
 
         ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
         verify(chatService).send(captor.capture(), eq(7L));
