@@ -1,24 +1,33 @@
 package com.coursemate.graph.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.coursemate.archive.entity.WrongQuestion;
 import com.coursemate.archive.mapper.WrongQuestionMapper;
 import com.coursemate.common.exception.BizException;
 import com.coursemate.common.exception.ErrorCode;
 import com.coursemate.courseware.entity.Courseware;
 import com.coursemate.courseware.mapper.CoursewareMapper;
+import com.coursemate.graph.entity.KnowledgeNode;
 import com.coursemate.graph.mapper.KnowledgeNodeMapper;
 import com.coursemate.graph.vo.GraphNodesVO;
 import com.coursemate.graph.vo.KnowledgeNodeVO;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -35,6 +44,12 @@ class GraphServiceImplTest {
     private WrongQuestionMapper wrongQuestionMapper;
 
     private GraphServiceImpl graphService;
+
+    @BeforeAll
+    static void initTableInfo() {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, KnowledgeNode.class);
+    }
 
     @BeforeEach
     void setUp() {
@@ -122,5 +137,71 @@ class GraphServiceImplTest {
         assertEquals(1, root.getQuestionCount());
         assertEquals(1, root.getMasteryLevel());
         assertEquals(1, root.getWrongQuestions().size());
+    }
+
+    @Test
+    void updateMasteryMarksOwnedNodeAsMastered() {
+        Courseware courseware = new Courseware();
+        courseware.setId(5L);
+        courseware.setUserId(1L);
+        courseware.setFileName("高数.pdf");
+        KnowledgeNode node = new KnowledgeNode();
+        node.setId(10L);
+        node.setCoursewareId(5L);
+        node.setName("第一章 极限");
+        node.setParentId(1L);
+        when(knowledgeNodeMapper.selectById(10L)).thenReturn(node);
+        when(coursewareMapper.selectById(5L)).thenReturn(courseware);
+
+        KnowledgeNodeVO result = graphService.updateMastery(1L, 10L, true);
+
+        assertEquals(2, result.getMasteryLevel());
+        assertEquals(0, result.getAccuracy().compareTo(new BigDecimal("100.00")));
+        assertEquals("高数.pdf", result.getCoursewareName());
+        verify(knowledgeNodeMapper).update(isNull(), any());
+    }
+
+    @Test
+    void updateMasteryRejectsOtherUsersNode() {
+        Courseware courseware = new Courseware();
+        courseware.setId(5L);
+        courseware.setUserId(2L);
+        KnowledgeNode node = new KnowledgeNode();
+        node.setId(10L);
+        node.setCoursewareId(5L);
+        when(knowledgeNodeMapper.selectById(10L)).thenReturn(node);
+        when(coursewareMapper.selectById(5L)).thenReturn(courseware);
+
+        BizException exception = assertThrows(
+                BizException.class, () -> graphService.updateMastery(1L, 10L, true));
+
+        assertEquals(ErrorCode.NOT_FOUND, exception.getErrorCode());
+        verifyNoInteractions(wrongQuestionMapper);
+    }
+
+    @Test
+    void listNodesKeepsManualMasteredStateWithHistoricalWrongQuestions() {
+        Courseware courseware = new Courseware();
+        courseware.setId(5L);
+        courseware.setUserId(1L);
+        when(coursewareMapper.selectById(5L)).thenReturn(courseware);
+        KnowledgeNodeVO node = new KnowledgeNodeVO();
+        node.setId(2L);
+        node.setCoursewareId(5L);
+        node.setName("第一章 极限");
+        node.setMasteryLevel(2);
+        node.setAccuracy(new BigDecimal("100.00"));
+        when(knowledgeNodeMapper.selectNodes(1L, 5L)).thenReturn(List.of(node));
+        WrongQuestion wrongQuestion = new WrongQuestion();
+        wrongQuestion.setId(12L);
+        wrongQuestion.setKnowledgeNodeId(2L);
+        wrongQuestion.setQuestion("历史错题");
+        when(wrongQuestionMapper.selectNodeLinks(1L, 5L)).thenReturn(List.of(wrongQuestion));
+
+        graphService.listNodes(1L, 5L);
+
+        assertEquals(2, node.getMasteryLevel());
+        assertEquals(0, node.getAccuracy().compareTo(new BigDecimal("100.00")));
+        assertEquals(1, node.getWrongCount());
     }
 }

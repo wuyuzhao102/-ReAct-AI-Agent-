@@ -74,6 +74,31 @@ class ChatServiceImplTest {
         assertEquals(5L, captor.getValue().coursewareId());
         assertEquals("极限怎么复习", captor.getValue().question());
         assertEquals(history, captor.getValue().history());
+        assertEquals("hybrid", captor.getValue().answerMode());
+    }
+
+    @Test
+    void sendPassesSelectedAnswerModeToAgent() {
+        when(chatPersistenceService.listRecentMessages(1L, "sess-mode", 10)).thenReturn(List.of());
+        AgentChatResponse agentResponse = new AgentChatResponse("回答", List.of(), true);
+        when(agentClient.chat(any())).thenReturn(agentResponse);
+        when(chatPersistenceService.saveExchange(1L, "sess-mode", null, "问题", agentResponse))
+                .thenReturn(new ChatResponseVO("回答", List.of(), true, 130L, "sess-mode"));
+
+        chatService.send(new ChatRequest("sess-mode", null, "问题", "courseware"), 1L);
+
+        ArgumentCaptor<AgentChatRequest> captor = ArgumentCaptor.forClass(AgentChatRequest.class);
+        verify(agentClient).chat(captor.capture());
+        assertEquals("courseware", captor.getValue().answerMode());
+    }
+
+    @Test
+    void sendRejectsUnknownAnswerModeBeforeCallingAgent() {
+        BizException exception = assertThrows(BizException.class,
+                () -> chatService.send(new ChatRequest("sess-mode", null, "问题", "unknown"), 1L));
+
+        assertEquals(ErrorCode.INVALID_PARAM, exception.getErrorCode());
+        verifyNoInteractions(agentClient, chatPersistenceService, coursewareMapper);
     }
 
     @Test

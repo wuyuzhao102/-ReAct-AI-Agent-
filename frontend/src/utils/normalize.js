@@ -1,3 +1,5 @@
+import { normalizeAnswerSource, traceAnswerSource } from './answerSource'
+
 export function pickList(payload) {
   if (Array.isArray(payload)) return payload
   if (payload && Array.isArray(payload.list)) return payload.list
@@ -62,14 +64,18 @@ export function normalizeMessage(raw = {}) {
       trace = []
     }
   }
+  const normalizedTrace = Array.isArray(trace) ? trace : []
+  const answerSource = normalizeAnswerSource(raw.answerSource ?? raw.answer_source ?? raw.sourceType)
+    || traceAnswerSource(normalizedTrace)
   return {
     ...raw,
     id: raw.id,
     role: raw.role === 'assistant' ? 'assistant' : 'user',
     content: raw.content || raw.answer || '',
-    trace: Array.isArray(trace) ? trace : [],
+    trace: normalizedTrace,
     finished: raw.finished !== false,
     createdAt: raw.createdAt || raw.created_at || null,
+    answerSource,
   }
 }
 

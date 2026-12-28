@@ -152,7 +152,8 @@ class ArchiveServiceImplTest {
         SessionVO session = session(128L, "sess-1");
         when(archiveQueryMapper.selectSessionDetailBySessionId("sess-1", 1L)).thenReturn(session);
         String traceJson = new ObjectMapper().writeValueAsString(
-                List.of(new AgentTraceStep(1, "先检索", "课件检索", "命中原文")));
+                List.of(new AgentTraceStep(1, "先检索", "课件检索", "命中原文"),
+                        new AgentTraceStep(2, "补充通用知识", null, null, "general_knowledge")));
         Message message = new Message();
         message.setId(10L);
         message.setRole("assistant");
@@ -168,6 +169,7 @@ class ArchiveServiceImplTest {
         MessageVO messageVO = result.getMessages().get(0);
         assertEquals("assistant", messageVO.role());
         assertEquals("课件检索", messageVO.trace().get(0).action());
+        assertEquals("general_knowledge", messageVO.answerSource());
     }
 
     @Test

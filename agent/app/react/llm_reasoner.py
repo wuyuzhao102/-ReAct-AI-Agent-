@@ -27,6 +27,13 @@ from typing import Any
 
 import httpx
 
+from app.answer_sources import (
+    ANSWER_MODE_COURSEWARE,
+    ANSWER_MODE_HYBRID,
+    normalize_answer_mode,
+    normalize_source_type,
+    resolve_final_answer,
+)
 from app.react.reasoner import Reasoner, RuleBasedReasoner
 from app.react.types import StepDecision
 from app.schemas import TraceStep
@@ -47,16 +54,45 @@ SYSTEM_PROMPT_HEADER = (
     "你是 CourseMate 课程学习助手的 ReAct 决策器。"
     "你需要根据学生的提问和已经执行过的步骤，判断下一步是调用工具，还是给出最终回答。\n\n"
     "【硬性要求】\n"
-    "1. 涉及课程内容时，必须先调用「课件检索」取得学生课件的原文，再基于原文回答，禁止凭记忆编造；\n"
+    "1. 涉及课程内容时，必须先调用「课件检索」取得学生课件的原文；课件是课程内容的首选依据，"
+    "引用课件内容时注明《课件名》（有小节名时一并注明）。禁止把通用知识伪装成课件出处；\n"
     "2. 课件检索在课件内容较少时会返回整份全文，较长时会返回相关小节的段落；"
-    "请充分利用检索结果中与问题相关的全部内容，不要只看第一条或第一段；\n"
-    "3. 第一次检索没有命中或信息不足时，可换用更具体的关键词再调用一次「课件检索」；"
-    "仍不足时如实说明课件未覆盖该问题，并列出检索结果中给出的已覆盖小节，"
-    "建议学生补充上传对应课件，严禁凭记忆补编；\n"
-    "4. 调用「习题生成」时，把检索到的课件原文放进 context 参数；\n"
-    "5. 资料已经足够回答时，直接给出 final_answer，不要重复调用同一个工具；\n"
-    "6. final_answer 使用 Markdown，引用课件内容时注明《课件名》；检索结果带小节时同时注明小节名。\n"
+    "学生要梳理整份课件的重点、总结章节或直接要练习题而未点名知识点时，"
+    "检索会返回整份课件的结构总览和各小节代表段落，请据此完整整理，"
+    "不要因为提问里没有出现课件中的词就判定未覆盖；请充分利用检索结果中与问题相关的全部内容，不要只看第一条或第一段；\n"
+    "3. 检索未命中或信息不足时先换更具体的关键词再试一次；仍不足时按后面的【当前回答模式】处理：\n"
+    "   · 作业、考试、试题、答案、证明题、计算题等必须依据课件作答的问题：无论哪种模式都只能使用课件原文，"
+    "课件没有覆盖时直接说明未覆盖并列出已覆盖小节，不提供通用知识替代的题解；\n"
+    "   · 概念解释、背景、直观理解、举例、拓展等非作业/考试问题：是否允许通用知识补充由当前回答模式决定；\n"
+    "4. 学生要练习题时调用「习题生成」，系统会轮换小节与问法；重新出题时请换用不同小节或难度，"
+    "不要照抄上一轮题目。调用时 context 留空即可，系统会自动填入最近一次「课件检索」结果；"
+    "不要把检索原文复制进 action_input，避免 JSON 过长被截断；\n"
+    "5. 资料已经足够回答时，直接给出 final_answer，并同时返回 source_type，不要重复调用同一个工具：\n"
+    '   "courseware" = 只依据课件原文；\n'
+    '   "courseware_plus_general" = 课件原文为主，未覆盖部分用通用知识补充；\n'
+    '   "general_knowledge" = 课件未覆盖，回答使用通用知识补充；\n'
+    '   "none" = 只说明课件未覆盖，没有提供实质答案；\n'
+    "   作业/考试类问题只能使用 courseware 或 none。\n"
+    "6. final_answer 使用 Markdown，直接给出整理后的重点，不要复述检索工具的“找到以下课件原文”、"
+    "【编号】、小节目录或思考轨迹。使用 general_knowledge 或 courseware_plus_general 时，"
+    "在回答开头加引用块说明，例如：> 来源说明：课件未覆盖此问题，以下为通用知识补充。\n"
 )
+
+_ANSWER_MODE_PROMPTS = {
+    ANSWER_MODE_COURSEWARE: (
+        "\n【当前回答模式：仅课件】\n"
+        "本模式只能依据检索到的课件原文回答。课件未覆盖或内容不足时，直接说明课件未覆盖"
+        "（source_type=\"none\"）；禁止使用通用知识补充，也不能把通用知识包装成课件原文。"
+        "有课件依据时 source_type 只能为 \"courseware\"，并在正文中注明《课件名》和小节名。\n"
+    ),
+    ANSWER_MODE_HYBRID: (
+        "\n【当前回答模式：课件+大模型知识】\n"
+        "课件命中时优先依据课件原文回答；概念解释、背景、直观理解、举例、拓展等非作业/考试问题"
+        "在课件未覆盖时，可以用通用知识补充，但必须在 final_answer 开头明确写“通用知识补充”，"
+        "并设置 source_type 为 \"courseware_plus_general\" 或 \"general_knowledge\"。"
+        "作业/考试类问题在课件没有依据时只能说明未覆盖（source_type=\"none\"）。\n"
+    ),
+}
 
 
 def _truncate(text: str, limit: int = _MAX_OBSERVATION_CHARS) -> str:
@@ -130,17 +166,20 @@ def _describe_tool(tool: Any) -> str:
     return "\n".join(lines)
 
 
-def build_system_prompt(toolbox: ToolBox) -> str:
+def build_system_prompt(toolbox: ToolBox, answer_mode: str = ANSWER_MODE_HYBRID) -> str:
     """生成 system prompt：工具清单全部来自注册表，不在这里写死。"""
     tools = "\n".join(_describe_tool(tool) for tool in toolbox.registry.all())
+    mode = normalize_answer_mode(answer_mode)
     return (
         SYSTEM_PROMPT_HEADER
+        + _ANSWER_MODE_PROMPTS[mode]
         + "\n【可用工具】\n"
         + tools
         + "\n\n【输出格式】\n"
         + "只输出一个 JSON 对象，不要输出任何额外文字，也不要用 Markdown 代码块包裹。\n"
         + '调用工具：{"thought": "本轮思考", "action": "工具名", "action_input": {参数对象}}\n'
-        + '任务完成：{"thought": "本轮思考", "final_answer": "完整的 Markdown 回答"}\n'
+        + '任务完成：{"thought": "本轮思考", "final_answer": "完整的 Markdown 回答", '
+        + '"source_type": "courseware | courseware_plus_general | general_knowledge | none"}\n'
     )
 
 
@@ -161,6 +200,24 @@ def build_history_text(question: str, trace: list[TraceStep], step: int) -> str:
     return "\n\n".join(parts)
 
 
+_INVALID_JSON_ESCAPE = re.compile(r'\\(?!["\\/bfnrtu])')
+
+
+def _loads_json_object(text: str) -> dict[str, Any]:
+    """解析模型输出的对象；容忍字符串内裸换行和未转义的 Markdown/LaTeX 反斜杠。"""
+    try:
+        return json.loads(text, strict=False)
+    except json.JSONDecodeError as first_error:
+        # 合法 JSON 转义保持不变；只把 \cdot、\frac 这类非法转义补成双反斜杠后重试。
+        repaired = _INVALID_JSON_ESCAPE.sub(r"\\\\", text)
+        if repaired == text:
+            raise first_error
+        try:
+            return json.loads(repaired, strict=False)
+        except json.JSONDecodeError:
+            raise first_error from None
+
+
 def extract_json_object(text: str) -> dict[str, Any]:
     """从模型输出里取出 JSON 对象，容忍 ```json 代码块和前后多余文字。"""
     cleaned = (text or "").strip()
@@ -168,13 +225,13 @@ def extract_json_object(text: str) -> dict[str, Any]:
     if fence:
         cleaned = fence.group(1).strip()
     try:
-        data = json.loads(cleaned)
+        data = _loads_json_object(cleaned)
     except json.JSONDecodeError:
         start, end = cleaned.find("{"), cleaned.rfind("}")
         if start < 0 or end <= start:
             raise ValueError("大模型输出中没有 JSON 对象") from None
         try:
-            data = json.loads(cleaned[start : end + 1])
+            data = _loads_json_object(cleaned[start : end + 1])
         except json.JSONDecodeError as exc:
             raise ValueError("大模型输出的 JSON 无法解析") from exc
     if not isinstance(data, dict):
@@ -191,7 +248,14 @@ def to_decision(payload: dict[str, Any]) -> StepDecision:
 
     answer = payload.get("final_answer")
     if isinstance(answer, str) and answer.strip():
-        return StepDecision(thought=thought, final_answer=answer.strip())
+        raw_source = payload.get("source_type")
+        if raw_source is None:
+            raw_source = payload.get("sourceType")
+        return StepDecision(
+            thought=thought,
+            final_answer=answer.strip(),
+            source_type=normalize_source_type(raw_source),
+        )
 
     action = payload.get("action")
     if isinstance(action, str) and action.strip():
@@ -227,6 +291,7 @@ class LLMReasoner:
         temperature: float = 0.2,
         max_tokens: int = 2048,
         history: list[Any] | None = None,
+        answer_mode: str = ANSWER_MODE_HYBRID,
         fallback: Reasoner | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -236,9 +301,10 @@ class LLMReasoner:
         self.timeout = timeout
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.answer_mode = normalize_answer_mode(answer_mode)
         # 预先整理并截断历史，避免每轮决策重复处理同一份历史
         self.history = normalize_history(history)
-        self.fallback: Reasoner = fallback or RuleBasedReasoner()
+        self.fallback: Reasoner = fallback or RuleBasedReasoner(answer_mode=self.answer_mode)
         self._transport = transport
         self.degraded = False
         self.last_error = ""
@@ -290,6 +356,15 @@ class LLMReasoner:
                 action="课件检索",
                 action_input={"keyword": question.strip()},
             )
+        if decision.is_final:
+            final_answer, source_type = resolve_final_answer(
+                question,
+                trace,
+                decision.final_answer or "",
+                decision.source_type,
+                self.answer_mode,
+            )
+            return replace(decision, final_answer=final_answer, source_type=source_type)
         return decision
 
     # ---------------- Prompt 组装 ----------------
@@ -302,7 +377,7 @@ class LLMReasoner:
         toolbox: ToolBox,
     ) -> list[dict[str, str]]:
         messages: list[dict[str, str]] = [
-            {"role": "system", "content": build_system_prompt(toolbox)}
+            {"role": "system", "content": build_system_prompt(toolbox, self.answer_mode)}
         ]
         # 顺序：系统提示词 → 历史（user/assistant）→ 本轮问题与 ReAct 轨迹
         messages.extend(self.history)
@@ -331,6 +406,8 @@ class LLMReasoner:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "stream": False,
+            # 强制返回合法 JSON，避免长回答中的换行、反斜杠或引号导致解析失败后整段降级。
+            "response_format": {"type": "json_object"},
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -342,9 +419,13 @@ class LLMReasoner:
             data = response.json()
 
         try:
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+            finish_reason = choice.get("finish_reason")
         except (KeyError, IndexError, TypeError) as exc:
             raise ValueError("大模型返回格式不符合 OpenAI 兼容协议") from exc
+        if finish_reason == "length":
+            raise ValueError("大模型输出达到 max_tokens 上限，JSON 被截断")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("大模型返回了空内容")
         return content

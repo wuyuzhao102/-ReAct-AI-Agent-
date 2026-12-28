@@ -72,6 +72,22 @@ def test_chat_accepts_java_camel_case_contract():
     assert "已归档" not in archive_step["observation"]
 
 
+def test_chat_reports_answer_source_in_response_and_final_trace_step():
+    """Java / 前端需要拿到明确的回答来源，历史消息中也能从最终步骤追溯。"""
+    payload = {
+        "userId": 1,
+        "sessionId": "sess-source",
+        "coursewareId": 1,
+        "question": "帮我梳理这份课件的重点",
+    }
+    resp = client.post("/agent/chat", json=payload)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["answerSource"] == "courseware"
+    assert body["trace"][-1]["sourceType"] == "courseware"
+
+
 def test_chat_works_without_courseware_id():
     """coursewareId 可为空：表示在用户全部课件里检索。"""
     payload = {"userId": 2, "sessionId": "sess-0002", "question": "概率论怎么复习"}
@@ -82,6 +98,12 @@ def test_chat_works_without_courseware_id():
 
 def test_chat_rejects_empty_question():
     payload = {"userId": 1, "sessionId": "s", "question": ""}
+    resp = client.post("/agent/chat", json=payload)
+    assert resp.status_code == 422
+
+
+def test_chat_rejects_unknown_answer_mode():
+    payload = {"userId": 1, "sessionId": "s", "question": "极限怎么复习", "answerMode": "unknown"}
     resp = client.post("/agent/chat", json=payload)
     assert resp.status_code == 422
 
@@ -115,8 +137,9 @@ def test_chat_passes_history_to_reasoner(monkeypatch):
         def decide(self, **_: object) -> StepDecision:
             return StepDecision(thought="直接回答", final_answer="好的")
 
-    def fake_build_reasoner(history=None):
+    def fake_build_reasoner(history=None, answer_mode=None):
         captured["history"] = history
+        captured["answer_mode"] = answer_mode
         return EchoReasoner()
 
     monkeypatch.setattr(main, "_build_reasoner", fake_build_reasoner)
@@ -126,6 +149,7 @@ def test_chat_passes_history_to_reasoner(monkeypatch):
             "userId": 1,
             "sessionId": "sess-history",
             "question": "继续",
+            "answerMode": "courseware",
             "history": [
                 {"role": "user", "content": "上一轮问题"},
                 {"role": "assistant", "content": "上一轮回答"},
@@ -136,6 +160,7 @@ def test_chat_passes_history_to_reasoner(monkeypatch):
     assert resp.status_code == 200
     assert [m.role for m in captured["history"]] == ["user", "assistant"]
     assert [m.content for m in captured["history"]] == ["上一轮问题", "上一轮回答"]
+    assert captured["answer_mode"] == "courseware"
 
 
 def test_build_reasoner_passes_history_to_llm(monkeypatch):
@@ -143,10 +168,12 @@ def test_build_reasoner_passes_history_to_llm(monkeypatch):
 
     monkeypatch.setattr(main.settings, "llm_api_key", "sk-unit-test-key")
     history = [main.HistoryMessage(role="user", content="上一轮问题")]
-    reasoner = main._build_reasoner(history)
+    reasoner = main._build_reasoner(history, "courseware")
 
     assert isinstance(reasoner, main.LLMReasoner)
     assert reasoner.history == [{"role": "user", "content": "上一轮问题"}]
+    assert reasoner.answer_mode == "courseware"
+    assert reasoner.fallback.answer_mode == "courseware"
 
 
 def test_build_reasoner_switches_by_llm_config(monkeypatch):

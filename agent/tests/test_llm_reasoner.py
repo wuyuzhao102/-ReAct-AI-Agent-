@@ -92,6 +92,7 @@ def test_decide_builds_openai_compatible_request():
     body = json.loads(request.content)
     assert body["model"] == "deepseek-chat"
     assert body["stream"] is False
+    assert body["response_format"] == {"type": "json_object"}
     assert body["messages"][0]["role"] == "system"
     assert body["messages"][1]["role"] == "user"
     assert "课件检索" in body["messages"][0]["content"]
@@ -115,6 +116,16 @@ def test_prompt_guides_full_text_and_missing_coverage():
     assert "小节名" in prompt
 
 
+def test_prompt_switches_with_answer_mode():
+    courseware = build_system_prompt(_box(), "courseware")
+    hybrid = build_system_prompt(_box(), "hybrid")
+
+    assert "当前回答模式：仅课件" in courseware
+    assert "禁止使用通用知识补充" in courseware
+    assert "当前回答模式：课件+大模型知识" in hybrid
+    assert "可以用通用知识补充" in hybrid
+
+
 # ---------------- 解析 ----------------
 def test_final_answer_accepts_fenced_json():
     content = (
@@ -133,6 +144,17 @@ def test_final_answer_accepts_fenced_json():
 def test_extract_json_object_tolerates_surrounding_text():
     data = extract_json_object('好的，我的决定是：{"thought": "x", "final_answer": "y"} 以上。')
     assert data["final_answer"] == "y"
+
+
+def test_extract_json_object_repairs_unreadable_latex_escapes():
+    data = extract_json_object(r'{"thought": "答", "final_answer": "公式 \sin x"}')
+    assert data["final_answer"] == r"公式 \sin x"
+
+
+def test_extract_json_object_allows_raw_newlines_in_answer():
+    raw = '{"thought": "答", "final_answer": "第一行\n第二行"}'
+    data = extract_json_object(raw)
+    assert "第一行" in data["final_answer"] and "第二行" in data["final_answer"]
 
 
 def test_action_input_can_be_json_string():

@@ -94,6 +94,13 @@
                     <MarkdownPanel :content="displayContent(message)" />
                   </div>
 
+                  <div v-if="buildWrongCopyText(message)" class="answer-actions">
+                    <button type="button" class="wrong-copy-btn" @click="copyWrongQuestion(message)">
+                      <el-icon><CopyDocument /></el-icon>
+                      复制题目+答案+解析
+                    </button>
+                  </div>
+
                   <button
                     v-if="archivedNoteId(message)"
                     type="button"
@@ -116,6 +123,38 @@
         </div>
 
         <div class="composer">
+          <div class="answer-mode-bar" role="group" aria-label="回答模式">
+            <span class="answer-mode-label">回答模式</span>
+            <div class="answer-mode-options">
+              <button
+                v-for="option in answerModeOptions"
+                :key="option.value"
+                type="button"
+                class="answer-mode-option"
+                :class="{ active: answerMode === option.value }"
+                :aria-pressed="answerMode === option.value"
+                :disabled="sending"
+                :title="option.hint"
+                @click="setAnswerMode(option.value)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <span class="answer-mode-hint">{{ answerModeHint }}</span>
+          </div>
+          <div v-if="messages.length > 0" class="prompt-suggestions" aria-label="推荐提问">
+            <span class="prompt-suggestions-label">试试这样问</span>
+            <button
+              v-for="question in inputSuggestions"
+              :key="question"
+              type="button"
+              class="prompt-chip"
+              :disabled="sending"
+              @click="fillInput(question)"
+            >
+              {{ question }}
+            </button>
+          </div>
           <el-input
             ref="inputRef"
             v-model="inputText"
@@ -129,17 +168,6 @@
             @keydown="handleKeydown"
           />
           <div class="composer-foot">
-            <div class="quick-chips">
-              <button type="button" class="quick-chip" :disabled="sending" @click="sendQuick('请重新生成一组练习题，难度保持中等。')">
-                重新生成练习
-              </button>
-              <button type="button" class="quick-chip" :disabled="sending" @click="sendQuick('请把练习题难度调整为较难，并重新生成 3 道题。')">
-                难度调为「较难」
-              </button>
-              <button type="button" class="quick-chip" :disabled="sending" @click="sendQuick('请把上面这次复习内容整理归档为我的个人笔记。')">
-                导出为笔记
-              </button>
-            </div>
             <div class="send-area">
               <span class="send-hint">Enter 发送 · Shift+Enter 换行</span>
               <el-button type="primary" :loading="sending" :disabled="!inputText.trim()" @click="sendMessage()">
@@ -163,12 +191,20 @@
               <dd>{{ contextStats.hits === null ? '等待首次检索' : `${contextStats.hits} 个段落` }}</dd>
             </div>
             <div class="context-row">
+              <dt><el-icon><MagicStick /></el-icon> 回答模式</dt>
+              <dd>{{ activeAnswerModeLabel }}</dd>
+            </div>
+            <div class="context-row">
               <dt><el-icon><MagicStick /></el-icon> 决策方式</dt>
               <dd>{{ contextStats.decisionMode }}</dd>
             </div>
             <div class="context-row">
               <dt><el-icon><Aim /></el-icon> 安全阀</dt>
               <dd>{{ contextStats.safeValve }}</dd>
+            </div>
+            <div class="context-row">
+              <dt><el-icon><CircleCheckFilled /></el-icon> 保存状态</dt>
+              <dd>{{ saveStateText }}</dd>
             </div>
           </dl>
         </div>
@@ -210,7 +246,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { CopyDocument, Plus } from '@element-plus/icons-vue'
 import MarkdownPanel from '../components/MarkdownPanel.vue'
 import TracePanel from '../components/TracePanel.vue'
 import { sendChat } from '../api/chat'
@@ -221,7 +257,10 @@ import { useChatStore } from '../stores/chat'
 import { formatShortTime } from '../utils/format'
 import { normalizeCourseware, normalizeMessage, pickList } from '../utils/normalize'
 import { buildChatRequest, resolveArchiveNote, resolveChatSession } from '../utils/chat'
+import { answerSourceMeta, normalizeAnswerSource, traceAnswerSource } from '../utils/answerSource'
 import { isLowTextCourseware } from '../utils/constants'
+import { formatWrongQuestionText, normalizeWrongQuestionText, parseWrongQuestionText } from '../utils/wrong-question'
+import { copyText } from '../utils/clipboard'
 
 const MAX_REACT_STEPS = 8
 const THINKING_HINT_DELAY_MS = 8000
@@ -230,6 +269,32 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const chatStore = useChatStore()
+
+const answerModeOptions = [
+  {
+    value: 'courseware',
+    label: '仅课件回答',
+    hint: '只依据上传的课件原文作答，课件未覆盖时直接说明，不补充通用知识',
+  },
+  {
+    value: 'hybrid',
+    label: '课件+大模型知识',
+    hint: '课件优先；课件未覆盖时补充大模型知识并标注来源（需要智能体已配置大模型，未配置时自动回退到课件回答）',
+  },
+]
+const answerMode = ref('hybrid')
+const activeAnswerMode = computed(
+  () => answerModeOptions.find((option) => option.value === answerMode.value) || answerModeOptions[1],
+)
+const activeAnswerModeLabel = computed(() => activeAnswerMode.value.label)
+const answerModeHint = computed(() => activeAnswerMode.value.hint)
+
+function setAnswerMode(mode) {
+  if (sending.value) return
+  if (answerModeOptions.some((option) => option.value === mode)) {
+    answerMode.value = mode
+  }
+}
 
 const messages = ref([])
 const inputText = ref('')
@@ -242,6 +307,7 @@ const inputRef = ref(null)
 let messageSeq = 0
 let thinkingTimer = null
 let activeRequestId = 0
+let loadedSessionId = ''
 
 function nextId() {
   messageSeq += 1
@@ -263,16 +329,23 @@ const activeCoursewareChars = computed(() => {
 
 const activeLowText = computed(() => isLowTextCourseware(activeCourseware.value?.charCount))
 
-const starterQuestions = computed(() => [
-  '帮我梳理这份课件第一章的重点',
+// 这些问题都能由规则引擎直接兜底回答：整份重点/章节梳理、基于课件出题、
+// 考前速记提纲。避免推荐“重新生成/调整难度”这类依赖上一轮上下文、容易落空的说法。
+const recommendedQuestions = [
+  '帮我梳理这份课件的重点',
+  '这份课件讲了哪些章节和知识点？',
   '根据课件内容出 3 道练习题',
-  '帮我制定考前 7 天复习计划',
-])
+  '帮我整理一份考前速记提纲',
+]
+
+const starterQuestions = computed(() => recommendedQuestions)
+
+const inputSuggestions = computed(() => recommendedQuestions.slice(0, 3))
 
 const followUps = computed(() => [
-  '这个知识点常见的误区有哪些？',
   '再出 3 道同类练习题巩固一下',
   '帮我整理一份考前速记提纲',
+  '这份课件哪些小节是重点？',
 ])
 
 const tools = [
@@ -289,6 +362,12 @@ const latestAssistant = computed(() => {
 const decisionReadyText = computed(() => {
   if (latestAssistant.value) return `${contextStats.decisionMode} · 已就绪`
   return '智能体 · 已就绪'
+})
+
+const saveStateText = computed(() => {
+  if (sending.value) return '回答完成后自动保存'
+  if (messages.value.length === 0) return '发送后自动保存'
+  return '已自动保存'
 })
 
 const contextStats = reactive({
@@ -335,19 +414,8 @@ watch(
   { immediate: true },
 )
 
-function hasCoursewareHit(message) {
-  const trace = Array.isArray(message.trace) ? message.trace : []
-  const search = trace.find((step) => step.action === '课件检索')
-  if (!search?.observation) return false
-  const text = String(search.observation)
-  return !text.includes('未在课件中找到') && !text.includes('未找到') && (text.match(/【\d+】/g) || []).length > 0
-}
-
 function sourceBadge(message) {
-  if (hasCoursewareHit(message)) {
-    return { label: '基于课件原文', tone: 'trusted', icon: 'CircleCheckFilled' }
-  }
-  return { label: '未命中课件原文', tone: 'caution', icon: 'InfoFilled' }
+  return answerSourceMeta(message.answerSource, message.trace)
 }
 
 function archivedNoteId(message) {
@@ -390,6 +458,44 @@ function displayContent(message) {
     return content.trim()
   }
   return message.content || ''
+}
+
+function previousUserContent(message) {
+  const index = messages.value.indexOf(message)
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const candidate = messages.value[cursor]
+    if (candidate?.role === 'user' && candidate.content) return String(candidate.content).trim()
+  }
+  return ''
+}
+
+/**
+ * 把一条助手回答整理成错题本可直接识别的「题目 / 答案 / 解析」文本。
+ * 回答里带标签时按标签拆分；没有任何标签时，把本轮提问当题目、整段回答当解析。
+ */
+function buildWrongCopyText(message) {
+  if (!message || message.role === 'user') return ''
+  const content = normalizeWrongQuestionText(displayContent(message))
+  if (!content) return ''
+
+  const parsed = parseWrongQuestionText(content)
+  const labeled = Boolean(parsed.answer || parsed.analysis || (parsed.question && parsed.question !== content))
+  return formatWrongQuestionText({
+    question: labeled && parsed.question ? parsed.question : previousUserContent(message),
+    answer: parsed.answer,
+    analysis: labeled ? parsed.analysis : content,
+  })
+}
+
+async function copyWrongQuestion(message) {
+  const text = buildWrongCopyText(message)
+  if (!text) {
+    ElMessage.warning('这条回答还没有可复制的内容')
+    return
+  }
+  const copied = await copyText(text)
+  if (copied) ElMessage.success('已复制题目+答案+解析，到「学习档案 → 错题本 → 添加错题」粘贴即可识别')
+  else ElMessage.warning('复制失败，请手动选中文本复制')
 }
 
 function thinkingText(message) {
@@ -471,13 +577,22 @@ async function sendMessage(text) {
       sessionId,
       question,
       coursewareId: chatStore.activeCourseware?.id,
+      answerMode: answerMode.value,
     })
 
     const data = await sendChat(payload)
     if (requestId !== activeRequestId) return
 
     const resolvedSessionId = resolveChatSession(data, sessionId)
-    if (resolvedSessionId) chatStore.useSession(resolvedSessionId)
+    if (resolvedSessionId) {
+      const canonicalSessionId = String(resolvedSessionId)
+      chatStore.useSession(canonicalSessionId)
+      loadedSessionId = canonicalSessionId
+      // 把真实会话编号写回地址栏，刷新或返回聊天页时可自动恢复。
+      if (String(route.query.sessionId || '') !== canonicalSessionId) {
+        router.replace({ name: 'chat', query: { ...route.query, sessionId: canonicalSessionId } })
+      }
+    }
 
     const answer = typeof data === 'string' ? data : data?.answer ?? data?.content ?? ''
     const trace = Array.isArray(data?.trace) ? data.trace : []
@@ -485,6 +600,8 @@ async function sendMessage(text) {
     assistantMessage.content = answer || (finished ? '（智能体返回了空回答，请重试或换一种问法。）' : '')
     assistantMessage.trace = trace
     assistantMessage.finished = finished
+    assistantMessage.answerSource = normalizeAnswerSource(data?.answerSource ?? data?.answer_source)
+      || traceAnswerSource(trace)
     assistantMessage.abortReason = data?.abortReason || data?.reason || data?.abort_reason || ''
     assistantMessage.decisionMode = data?.decisionMode || data?.decision_mode || ''
     assistantMessage.pending = false
@@ -519,11 +636,6 @@ async function sendMessage(text) {
   }
 }
 
-function sendQuick(text) {
-  if (sending.value) return
-  sendMessage(text)
-}
-
 function retryLastRequest() {
   if (!requestError.value || sending.value) return
   const question = requestError.value.question
@@ -546,6 +658,7 @@ function startNewConversation() {
   messages.value = []
   requestError.value = null
   inputText.value = ''
+  loadedSessionId = ''
   chatStore.newSession()
   if (route.query.sessionId) {
     router.replace({ name: 'chat' })
@@ -571,12 +684,27 @@ async function loadActiveCoursewareFromRoute() {
   }
 }
 
-async function loadSessionFromRoute() {
-  const sessionId = route.query.sessionId
-  if (!sessionId) return
+function querySessionId() {
+  const raw = route.query.sessionId
+  if (Array.isArray(raw)) return raw[0] ? String(raw[0]).trim() : ''
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+function shouldStartFreshFromRoute() {
+  if (querySessionId()) return false
+  if (chatStore.prefillQuestion) return true
+  return ['coursewareId', 'prefill', 'keyword'].some((key) => {
+    const value = route.query[key]
+    return value !== undefined && value !== null && String(value).trim() !== ''
+  })
+}
+
+async function loadSession(sessionId, { silent = false } = {}) {
+  const key = String(sessionId || '').trim()
+  if (!key) return false
   loadingHistory.value = true
   try {
-    const data = await getSession(sessionId)
+    const data = await getSession(key)
     const rawMessages = Array.isArray(data?.messages) ? data.messages : pickList(data)
     messages.value = rawMessages.map((item, index) => {
       const normalized = normalizeMessage(item)
@@ -587,7 +715,12 @@ async function loadSessionFromRoute() {
         thinkingHint: false,
       }
     })
-    chatStore.useSession(data?.sessionId || data?.session_id || sessionId)
+    const canonicalSessionId = String(data?.sessionId || data?.session_id || key)
+    chatStore.useSession(canonicalSessionId)
+    loadedSessionId = canonicalSessionId
+    if (querySessionId() !== canonicalSessionId) {
+      router.replace({ name: 'chat', query: { ...route.query, sessionId: canonicalSessionId } })
+    }
     if (!route.query.coursewareId) {
       chatStore.setActiveCourseware(
         data?.coursewareId
@@ -600,12 +733,26 @@ async function loadSessionFromRoute() {
       )
     }
     scrollToBottom()
+    return true
   } catch (error) {
     messages.value = []
-    ElMessage.warning(error?.message || '历史对话加载失败，可继续发起新的提问')
+    loadedSessionId = ''
+    if (error?.code === 1006 || error?.status === 404) {
+      chatStore.newSession()
+    }
+    if (!silent) {
+      ElMessage.warning(error?.message || '历史对话加载失败，可继续发起新的提问')
+    }
+    return false
   } finally {
     loadingHistory.value = false
   }
+}
+
+async function loadSessionFromRoute() {
+  const sessionId = querySessionId()
+  if (!sessionId) return false
+  return loadSession(sessionId)
 }
 
 function applyPrefill() {
@@ -630,16 +777,25 @@ watch(
 
 watch(
   () => route.query.sessionId,
-  (next, previous) => {
-    if (next && next !== previous) {
-      loadSessionFromRoute()
-    }
+  () => {
+    const nextSessionId = querySessionId()
+    if (!nextSessionId || nextSessionId === loadedSessionId) return
+    loadSession(nextSessionId)
   },
 )
 
 onMounted(async () => {
+  const routeSessionId = querySessionId()
+  if (routeSessionId) {
+    await loadSession(routeSessionId)
+  } else if (shouldStartFreshFromRoute()) {
+    chatStore.newSession()
+    messages.value = []
+    loadedSessionId = ''
+  } else if (chatStore.sessionSaved) {
+    await loadSession(chatStore.sessionId, { silent: true })
+  }
   await loadActiveCoursewareFromRoute()
-  await loadSessionFromRoute()
   applyPrefill()
   scrollToBottom()
 })
@@ -875,6 +1031,16 @@ onBeforeUnmount(() => {
   color: var(--text-sub);
 }
 
+.trust-badge.mixed {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.trust-badge.general {
+  background: var(--warning-light);
+  color: #92400e;
+}
+
 .bubble {
   border-radius: 10px;
   font-size: 13.5px;
@@ -979,6 +1145,30 @@ onBeforeUnmount(() => {
   background: var(--primary-light);
 }
 
+.answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.wrong-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid #cfe0ff;
+  border-radius: 8px;
+  background: #f7faff;
+  color: var(--primary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.wrong-copy-btn:hover {
+  background: var(--primary-light);
+}
+
 .request-error {
   display: flex;
   align-items: center;
@@ -1002,6 +1192,64 @@ onBeforeUnmount(() => {
   background: #fff;
 }
 
+.answer-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.answer-mode-label {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.answer-mode-options {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-soft, #f5f7fb);
+}
+
+.answer-mode-option {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+
+.answer-mode-option:hover:not(:disabled):not(.active) {
+  color: var(--primary);
+}
+
+.answer-mode-option.active {
+  background: #fff;
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(31, 45, 61, 0.12);
+}
+
+.answer-mode-option:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.answer-mode-hint {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 .composer :deep(.el-textarea__inner) {
   padding: 10px 12px;
   line-height: 1.7;
@@ -1019,13 +1267,21 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.quick-chips {
+.prompt-suggestions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+  margin-bottom: 8px;
 }
 
-.quick-chip {
+.prompt-suggestions-label {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.prompt-chip {
   padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -1036,12 +1292,12 @@ onBeforeUnmount(() => {
   transition: border-color var(--transition), color var(--transition);
 }
 
-.quick-chip:hover:not(:disabled) {
+.prompt-chip:hover:not(:disabled) {
   border-color: var(--primary);
   color: var(--primary);
 }
 
-.quick-chip:disabled {
+.prompt-chip:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }

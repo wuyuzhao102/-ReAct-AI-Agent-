@@ -3,7 +3,7 @@
     <header class="page-head">
       <div>
         <h1 class="page-title">知识图谱</h1>
-        <p class="page-subtitle">按课件小节组织知识点，标注掌握程度与推导关系</p>
+        <p class="page-subtitle">按课件小节生成层级结构，用颜色区分薄弱知识点与尚未涉及的内容</p>
       </div>
       <div class="graph-toolbar">
         <el-select
@@ -28,11 +28,30 @@
       </div>
     </header>
 
+    <div class="graph-guide card" role="note">
+      <el-icon><InfoFilled /></el-icon>
+      <div class="graph-guide-body">
+        <strong>怎么用（3 步）</strong>
+        <ol class="guide-steps">
+          <li><b>选课件</b>：在右上角选择已解析完成的课件，图谱会自动按小节生成；显示没有节点时，回到课件管理重新上传并等待解析完成。</li>
+          <li><b>点节点</b>：点击图上任意节点，右侧会显示所属路径和关联错题。橙色表示该节点或其子节点有错题，灰色表示暂无错题记录。</li>
+          <li><b>更新状态</b>：复习完成后点右侧“标记已掌握”，节点会变绿；之后若新增该知识点的错题，会自动变回橙色。</li>
+        </ol>
+        <p class="guide-note">
+          连线只表示“上一级包含下一级”，不是因果或推导关系；想让知识点变橙，到“学习档案 → 错题本 → 录入错题”并关联知识点。
+        </p>
+        <div class="guide-actions">
+          <el-button size="small" @click="$router.push({ name: 'courseware' })">去课件管理</el-button>
+          <el-button size="small" @click="goToWrongBook">去录入错题</el-button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="!coursewareLoading && !coursewareOptions.length" class="empty-page card">
       <div class="empty-block">
         <el-icon><Collection /></el-icon>
         <span class="empty-title">还没有可用于生成图谱的课件</span>
-        <span class="empty-desc">先上传并解析一份课件，系统会根据课件小节生成知识点与掌握度。</span>
+        <span class="empty-desc">先上传一份课件并等待解析完成，系统会提取小节标题作为图谱节点，再结合错题记录标注薄弱点。</span>
         <el-button type="primary" @click="$router.push({ name: 'courseware' })">去上传课件</el-button>
       </div>
     </div>
@@ -55,7 +74,7 @@
           <div v-else-if="!nodes.length" class="empty-block">
             <el-icon><Share /></el-icon>
             <span class="empty-title">这份课件还没有生成知识点</span>
-            <span class="empty-desc">课件解析完成后，系统会按小节标题生成树形知识图谱。</span>
+            <span class="empty-desc">图谱只根据解析出的课件小节标题生成。请确认课件状态为“解析完成”，或回到课件管理重新解析。</span>
           </div>
 
           <template v-else>
@@ -105,9 +124,9 @@
             </div>
 
             <div class="legend" aria-label="掌握度图例">
-              <span><i class="dot mastered" />已掌握</span>
-              <span><i class="dot weak" />薄弱（错过题）</span>
-              <span><i class="dot untouched" />未涉及</span>
+              <span title="手动标记为已掌握"><i class="dot mastered" />已掌握</span>
+              <span title="该节点或其子节点存在关联错题"><i class="dot weak" />薄弱（有错题）</span>
+              <span title="该节点及其子节点暂无关联错题"><i class="dot untouched" />未涉及</span>
             </div>
           </template>
         </div>
@@ -138,7 +157,7 @@
           </div>
 
           <div class="detail-section">
-            <span class="detail-label">推导来源</span>
+            <span class="detail-label">所属路径（课件层级，从上级到当前知识点）</span>
             <div class="path-chain">
               <template v-for="(item, index) in ancestorPath" :key="item.id">
                 <span class="path-chip" :class="{ current: String(item.id) === String(selectedNode.id) }">
@@ -161,7 +180,23 @@
 
           <div class="side-actions">
             <el-button type="primary" @click="askAboutNode(selectedNode)">针对此点提问</el-button>
-            <el-button :disabled="!relatedConversationId" @click="viewRelatedConversation">查看相关对话</el-button>
+            <el-button
+              v-if="normalizeMastery(selectedNode.masteryLevel) === 2"
+              :loading="masterySaving"
+              @click="toggleMastery(selectedNode)"
+            >
+              取消已掌握
+            </el-button>
+            <el-button
+              v-else
+              type="success"
+              plain
+              :loading="masterySaving"
+              @click="toggleMastery(selectedNode)"
+            >
+              标记已掌握
+            </el-button>
+            <el-button v-if="relatedConversationId" @click="viewRelatedConversation">查看相关对话</el-button>
           </div>
         </section>
 
@@ -169,13 +204,13 @@
           <div class="empty-block small">
             <el-icon><Aim /></el-icon>
             <span class="empty-title">点击任意节点查看详情</span>
-            <span class="empty-desc">这里会展示所属课件、掌握情况、推导来源与关联错题。</span>
+            <span class="empty-desc">这里会展示所属课件、掌握情况、所属路径与关联错题。</span>
           </div>
         </section>
 
         <section class="side-card card mastery-card">
           <div class="side-title-row">
-            <h2 class="section-title">本章掌握度</h2>
+            <h2 class="section-title">本课件掌握度</h2>
             <span class="mastery-total">{{ nodes.length }} 个知识点</span>
           </div>
           <div class="mastery-row">
@@ -203,7 +238,7 @@
             />
           </div>
           <p class="mastery-foot">
-            未涉及 {{ masteryStats.untouched }} 个 · 掌握度根据练习结果更新
+            未涉及 {{ masteryStats.untouched }} 个 · 绿色为手动标记的“已掌握”，新增关联错题后会重新记为薄弱
           </p>
         </section>
       </aside>
@@ -216,8 +251,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import StatusTag from '../components/StatusTag.vue'
-import { listKnowledgeNodes } from '../api/graph'
+import { listKnowledgeNodes, updateKnowledgeNodeMastery } from '../api/graph'
 import { listCourseware } from '../api/courseware'
+import { showError } from '../api/http'
 import { useChatStore } from '../stores/chat'
 import { MASTERY_META, MAX_PAGE_SIZE, normalizeMastery, normalizeParseStatus, PARSE_STATUS } from '../utils/constants'
 import { normalizeCourseware, normalizeKnowledgeNode, pickList } from '../utils/normalize'
@@ -237,6 +273,7 @@ const nodes = ref([])
 const loading = ref(false)
 const loadError = ref('')
 const selectedNodeId = ref(null)
+const masterySaving = ref(false)
 const scale = ref(1)
 const viewportRef = ref(null)
 
@@ -330,18 +367,27 @@ function masterySentence(node) {
   const total = Number(node.questionCount)
   const wrong = Number(node.wrongCount)
   const accuracy = Number(node.accuracy)
+  const level = normalizeMastery(node.masteryLevel)
+  if (level === 2) {
+    const wrongCount = Number.isFinite(wrong) ? wrong : 0
+    return wrongCount > 0
+      ? `已手动标记为掌握（仍保留 ${wrongCount} 道历史错题记录）`
+      : '已手动标记为掌握'
+  }
+  if (Number.isFinite(total) && total > 0 && level === 1) {
+    const wrongText = Number.isFinite(wrong) ? wrong : total
+    return `关联错题 ${wrongText} 题（含子知识点汇总），已标记为薄弱`
+  }
   if (Number.isFinite(total) && total > 0) {
     const wrongText = Number.isFinite(wrong) ? ` · 错 ${wrong} 题` : ''
     const accuracyText = Number.isFinite(accuracy) ? `（正确率 ${Math.round(accuracy)}%）` : ''
-    return `做过 ${total} 题${wrongText}${accuracyText}`
+    return `关联练习 ${total} 题${wrongText}${accuracyText}`
   }
   if (Number.isFinite(accuracy)) {
     return `正确率 ${Math.round(accuracy)}%`
   }
-  const level = normalizeMastery(node.masteryLevel)
-  if (level === 2) return '已掌握（练习中答对过相关题目）'
-  if (level === 1) return '薄弱（练习中错过相关题目）'
-  return '尚未涉及（还没有练习记录）'
+  if (level === 1) return '薄弱（该知识点或其子知识点存在关联错题）'
+  return '尚未涉及（该知识点及其子知识点暂无关联错题或答题记录）'
 }
 
 function isEdgeHighlighted(edge) {
@@ -481,12 +527,32 @@ function askAboutNode(node) {
   router.push({ name: 'chat', query: { coursewareId: selectedCoursewareId.value, prefill: question } })
 }
 
+async function toggleMastery(node) {
+  if (!node || masterySaving.value) return
+  const nextMastered = normalizeMastery(node.masteryLevel) !== 2
+  masterySaving.value = true
+  try {
+    await updateKnowledgeNodeMastery(node.id, nextMastered)
+    await loadNodes()
+    selectedNodeId.value = node.id
+    ElMessage.success(nextMastered ? '已标记为已掌握' : '已取消已掌握')
+  } catch (error) {
+    showError(error, '更新掌握状态失败，请稍后重试')
+  } finally {
+    masterySaving.value = false
+  }
+}
+
 function viewRelatedConversation() {
   if (!relatedConversationId.value) {
     ElMessage.info('这个知识点还没有关联的对话')
     return
   }
   router.push({ name: 'chat', query: { sessionId: String(relatedConversationId.value) } })
+}
+
+function goToWrongBook() {
+  router.push({ name: 'archive', query: { tab: 'wrong' } })
 }
 
 let resizeTimer = null
@@ -541,6 +607,59 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.graph-guide {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 28px 16px;
+  padding: 12px 16px;
+  color: var(--text-sub);
+  font-size: 12.5px;
+  line-height: 1.7;
+  background: #f5f9ff;
+  border-color: #d9e6fb;
+}
+
+.graph-guide .el-icon {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: var(--primary);
+}
+
+.graph-guide-body {
+  min-width: 0;
+}
+
+.graph-guide strong {
+  color: var(--text-main);
+}
+
+.guide-steps {
+  margin: 6px 0 4px;
+  padding-left: 20px;
+}
+
+.guide-steps li + li {
+  margin-top: 3px;
+}
+
+.guide-steps b {
+  color: var(--text-main);
+}
+
+.guide-note {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .empty-page {

@@ -63,16 +63,19 @@ class ChatPersistenceServiceImplTest {
             return 1;
         });
         List<AgentTraceStep> trace = List.of(
-                new AgentTraceStep(1, "先检索", "课件检索", "命中原文"));
+                new AgentTraceStep(1, "先检索", "课件检索", "命中原文"),
+                new AgentTraceStep(2, "整理回答", null, null, "courseware"));
 
         ChatResponseVO result = service.saveExchange(
-                1L, "sess-1", 5L, "极限怎么复习", new AgentChatResponse("## 回答", trace, true));
+                1L, "sess-1", 5L, "极限怎么复习",
+                new AgentChatResponse("## 回答", trace, true, null, "courseware"));
 
         assertEquals(128L, result.conversationId());
         assertEquals("sess-1", result.sessionId());
         assertEquals("## 回答", result.answer());
         assertTrue(result.finished());
-        assertEquals(1, result.trace().size());
+        assertEquals(2, result.trace().size());
+        assertEquals("courseware", result.answerSource());
 
         ArgumentCaptor<Conversation> conversationCaptor = ArgumentCaptor.forClass(Conversation.class);
         verify(conversationMapper).insert(conversationCaptor.capture());
@@ -91,6 +94,7 @@ class ChatPersistenceServiceImplTest {
         assertEquals("## 回答", messages.get(1).getContent());
         assertEquals(128L, messages.get(1).getConversationId());
         assertTrue(messages.get(1).getTraceJson().contains("课件检索"));
+        assertTrue(messages.get(1).getTraceJson().contains("\"sourceType\":\"courseware\""));
         verifyNoInteractions(noteMapper);
     }
 

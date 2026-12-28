@@ -53,5 +53,7 @@
   "files.associations": {
     "*.xml": "xml"
   },
-  "files.autoGuessEncoding": true
+  "files.autoGuessEncoding": true,
+  "java.compile.nullAnalysis.mode": "automatic",
+  "python.terminal.useEnvFile": true
 }

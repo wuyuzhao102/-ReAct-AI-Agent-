@@ -14,6 +14,10 @@
     </button>
 
     <div v-if="expanded" class="trace-body">
+      <div v-if="sourceMeta" class="trace-source">
+        <span class="trace-source-label">回答来源</span>
+        <span class="trace-source-pill" :class="sourceMeta.tone">{{ sourceMeta.label }}</span>
+      </div>
       <div v-if="!steps.length" class="trace-empty">本轮没有返回可展示的思考步骤。</div>
       <ol v-else class="trace-list">
         <li v-for="(step, index) in steps" :key="step.step ?? index" class="trace-step">
@@ -41,6 +45,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { truncate } from '../utils/format'
+import { answerSourceMeta, traceAnswerSource } from '../utils/answerSource'
 
 const props = defineProps({
   trace: { type: Array, default: () => [] },
@@ -49,6 +54,8 @@ const props = defineProps({
 
 const expanded = ref(props.defaultExpanded)
 const steps = computed(() => (Array.isArray(props.trace) ? props.trace : []))
+const sourceCode = computed(() => traceAnswerSource(props.trace))
+const sourceMeta = computed(() => (sourceCode.value ? answerSourceMeta(sourceCode.value) : null))
 </script>
 
 <style scoped>
@@ -111,6 +118,46 @@ const steps = computed(() => (Array.isArray(props.trace) ? props.trace : []))
 .trace-body {
   padding: 4px 16px 14px;
   border-top: 1px solid var(--border-soft);
+}
+
+.trace-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 0;
+}
+
+.trace-source-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.trace-source-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.trace-source-pill.trusted {
+  background: var(--success-light);
+  color: #15803d;
+}
+
+.trace-source-pill.mixed {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.trace-source-pill.general {
+  background: var(--warning-light);
+  color: #92400e;
+}
+
+.trace-source-pill.caution {
+  background: #f1f4f9;
+  color: var(--text-sub);
 }
 
 .trace-empty {

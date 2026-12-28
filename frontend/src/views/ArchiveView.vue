@@ -265,6 +265,7 @@
                 </div>
 
                 <div class="detail-actions">
+                  <el-button :icon="CopyDocument" @click="copyWrongQuestionText(detailItem)">复制题目+答案+解析</el-button>
                   <el-button type="primary" :disabled="!detailItem?.conversationId" @click="openOriginalConversation(detailItem?.conversationId)">
                     查看原对话
                   </el-button>
@@ -277,88 +278,173 @@
       </div>
     </div>
 
-    <el-dialog v-model="wrongDialogVisible" title="录入错题" width="580px" :close-on-click-modal="false">
-      <el-form label-position="top" class="wrong-form">
-        <el-form-item label="题目" required>
+    <el-dialog
+      v-model="wrongDialogVisible"
+      width="min(880px, 94vw)"
+      :close-on-click-modal="false"
+      class="wrong-dialog"
+    >
+      <template #header>
+        <div class="wrong-dialog-head">
+          <div>
+            <span class="wrong-dialog-kicker">错题本 · 快速录入</span>
+            <h3>录入错题：粘贴 → 核对 → 保存</h3>
+          </div>
+          <span class="wrong-dialog-shortcut"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 保存</span>
+        </div>
+      </template>
+
+      <div class="wrong-dialog-body">
+        <section class="wrong-quick-paste" aria-label="快捷粘贴识别">
+          <div class="quick-paste-head">
+            <div>
+              <strong><span class="step-badge">1</span>整段粘贴，自动拆成三栏</strong>
+              <p>把题目、答案和解析一起粘贴到下面，自动识别「题目 / 答案 / 解析」等标签与加粗 Markdown，并规范换行、公式和选项格式。</p>
+            </div>
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :icon="MagicStick"
+              :disabled="!wrongPasteText.trim()"
+              @click="parseWrongPaste()"
+            >
+              识别并填入
+            </el-button>
+          </div>
           <el-input
-            v-model="wrongForm.question"
+            v-model="wrongPasteText"
             type="textarea"
             :rows="3"
             resize="none"
-            :maxlength="WRONG_QUESTION_LIMITS.question"
-            show-word-limit
-            placeholder="题目内容，支持 Markdown 与 LaTeX 公式"
+            class="quick-paste-input"
+            aria-label="粘贴题目、答案与解析"
+            :placeholder="WRONG_PASTE_PLACEHOLDER"
+            @paste="handleWrongPaste"
           />
-        </el-form-item>
-        <el-form-item label="参考答案">
-          <el-input
-            v-model="wrongForm.answer"
-            type="textarea"
-            :rows="2"
-            resize="none"
-            :maxlength="WRONG_QUESTION_LIMITS.answer"
-            show-word-limit
-            placeholder="正确答案（选填）"
-          />
-        </el-form-item>
-        <el-form-item label="解析">
-          <el-input
-            v-model="wrongForm.analysis"
-            type="textarea"
-            :rows="3"
-            resize="none"
-            :maxlength="WRONG_QUESTION_LIMITS.analysis"
-            show-word-limit
-            placeholder="解题思路与易错点（选填）"
-          />
-        </el-form-item>
-        <el-form-item label="关联课件（选填）">
-          <el-select
-            v-model="wrongForm.coursewareId"
-            clearable
-            placeholder="全部课件"
-            class="wrong-course-select"
-            @change="handleWrongCoursewareChange"
+          <div class="quick-paste-foot">
+            <span>粘贴后自动识别并填入下方，无需再点按钮</span>
+            <span v-if="wrongParseNotice" class="paste-status">{{ wrongParseNotice }}</span>
+          </div>
+        </section>
+
+        <div class="wrong-form-head">
+          <div>
+            <strong><span class="step-badge">2</span>核对三栏，格式自动规范</strong>
+            <p>结果可直接修改；离开输入框和保存时会自动统一换行、公式分隔符与选项写法。需要存成文本时，点右侧「复制三栏」。</p>
+          </div>
+          <el-button
+            size="small"
+            plain
+            :icon="CopyDocument"
+            :disabled="!wrongFormHasContent"
+            @click="copyWrongForm"
           >
-            <el-option
-              v-for="cw in coursewareOptions"
-              :key="cw.id"
-              :label="cw.fileName"
-              :value="cw.id"
+            复制三栏
+          </el-button>
+        </div>
+
+        <el-form label-position="top" class="wrong-form" @keydown="handleWrongFormKeydown">
+          <el-form-item label="题目" required>
+            <el-input
+              ref="wrongQuestionInput"
+              v-model="wrongForm.question"
+              type="textarea"
+              :rows="3"
+              resize="none"
+              :maxlength="WRONG_QUESTION_LIMITS.question"
+              show-word-limit
+              placeholder="题目内容，支持 Markdown 与 LaTeX 公式"
+              @blur="normalizeWrongField('question')"
             />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="关联知识点（选填）">
-          <el-select
-            v-model="wrongForm.knowledgeNodeId"
-            clearable
-            :loading="wrongNodesLoading"
-            :disabled="!wrongForm.coursewareId"
-            :placeholder="wrongForm.coursewareId ? '不选择将按题目自动匹配' : '请先选择关联课件'"
-            class="wrong-course-select"
-          >
-            <el-option
-              v-for="node in wrongNodeOptions"
-              :key="node.id"
-              :label="node.name"
-              :value="node.id"
-            />
-          </el-select>
-        </el-form-item>
-      </el-form>
+          </el-form-item>
+
+          <div class="wrong-form-grid">
+            <el-form-item label="参考答案">
+              <el-input
+                v-model="wrongForm.answer"
+                type="textarea"
+                :rows="3"
+                resize="none"
+                :maxlength="WRONG_QUESTION_LIMITS.answer"
+                show-word-limit
+                placeholder="正确答案（选填）"
+                @blur="normalizeWrongField('answer')"
+              />
+            </el-form-item>
+            <el-form-item label="解析">
+              <el-input
+                v-model="wrongForm.analysis"
+                type="textarea"
+                :rows="3"
+                resize="none"
+                :maxlength="WRONG_QUESTION_LIMITS.analysis"
+                show-word-limit
+                placeholder="解题思路与易错点（选填）"
+                @blur="normalizeWrongField('analysis')"
+              />
+            </el-form-item>
+          </div>
+
+          <div class="wrong-meta-grid">
+            <el-form-item label="关联课件（选填）">
+              <el-select
+                v-model="wrongForm.coursewareId"
+                clearable
+                placeholder="选择课件后可按知识点归类"
+                class="wrong-course-select"
+                @change="handleWrongCoursewareChange"
+              >
+                <el-option
+                  v-for="cw in coursewareOptions"
+                  :key="cw.id"
+                  :label="cw.fileName"
+                  :value="cw.id"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="关联知识点（选填）">
+              <el-select
+                v-model="wrongForm.knowledgeNodeId"
+                clearable
+                :loading="wrongNodesLoading"
+                :disabled="!wrongForm.coursewareId"
+                :placeholder="wrongForm.coursewareId ? '不选择将按题目自动匹配' : '请先选择关联课件'"
+                class="wrong-course-select"
+              >
+                <el-option
+                  v-for="node in wrongNodeOptions"
+                  :key="node.id"
+                  :label="node.name"
+                  :value="node.id"
+                />
+              </el-select>
+            </el-form-item>
+          </div>
+        </el-form>
+      </div>
+
       <template #footer>
-        <el-button @click="wrongDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="wrongSaving" @click="submitWrongQuestion">保存错题</el-button>
+        <div class="wrong-dialog-footer">
+          <span class="wrong-footer-hint">保存前会自动规范格式，并记住上次选择的课件</span>
+          <div class="wrong-footer-actions">
+            <el-button @click="wrongDialogVisible = false">取消</el-button>
+            <el-button type="primary" plain :loading="wrongSaving" @click="saveWrongQuestionAndContinue">
+              保存并继续
+            </el-button>
+            <el-button type="primary" :loading="wrongSaving" @click="submitWrongQuestion">保存错题</el-button>
+          </div>
+        </div>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search } from '@element-plus/icons-vue'
+import { CopyDocument, MagicStick, Plus, Search } from '@element-plus/icons-vue'
 import MarkdownPanel from '../components/MarkdownPanel.vue'
 import TracePanel from '../components/TracePanel.vue'
 import StatusTag from '../components/StatusTag.vue'
@@ -373,7 +459,14 @@ import {
 } from '../api/archive'
 import { listCourseware } from '../api/courseware'
 import { listKnowledgeNodes } from '../api/graph'
-import { buildWrongQuestionPayload, WRONG_QUESTION_LIMITS } from '../utils/wrong-question'
+import {
+  buildWrongQuestionPayload,
+  formatWrongQuestionText,
+  normalizeWrongQuestionText,
+  parseWrongQuestionText,
+  WRONG_QUESTION_LIMITS,
+} from '../utils/wrong-question'
+import { copyText } from '../utils/clipboard'
 import { showError } from '../api/http'
 import { useChatStore } from '../stores/chat'
 import { MAX_PAGE_SIZE, PAGE_SIZE } from '../utils/constants'
@@ -427,6 +520,9 @@ const wrongDialogVisible = ref(false)
 const wrongSaving = ref(false)
 const wrongNodesLoading = ref(false)
 const wrongNodeOptions = ref([])
+const wrongQuestionInput = ref(null)
+const wrongPasteText = ref('')
+const wrongParseNotice = ref('')
 let wrongNodesRequestSeq = 0
 const wrongForm = reactive({
   question: '',
@@ -435,6 +531,16 @@ const wrongForm = reactive({
   coursewareId: '',
   knowledgeNodeId: '',
 })
+const wrongFormHasContent = computed(() =>
+  Boolean(wrongForm.question.trim() || wrongForm.answer.trim() || wrongForm.analysis.trim()),
+)
+const LAST_WRONG_COURSEWARE_KEY = 'coursemate:last-wrong-courseware-id'
+const WRONG_PASTE_PLACEHOLDER = [
+  '例：',
+  '题目：求极限 lim(x→0) sin3x / x',
+  '答案：3',
+  '解析：利用等价无穷小或重要极限……',
+].join('\n')
 
 const currentTab = computed(() => tabs.find((tab) => tab.key === activeTab.value) || tabs[0])
 
@@ -629,23 +735,137 @@ function switchTab(tabKey) {
   router.replace({ name: 'archive', query: { tab: tabKey } })
 }
 
+function isEmptySelectValue(value) {
+  return value === '' || value === null || value === undefined
+}
+
+function readLastWrongCoursewareId() {
+  try {
+    return window.localStorage.getItem(LAST_WRONG_COURSEWARE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function rememberWrongCoursewareId(coursewareId) {
+  try {
+    if (isEmptySelectValue(coursewareId)) window.localStorage.removeItem(LAST_WRONG_COURSEWARE_KEY)
+    else window.localStorage.setItem(LAST_WRONG_COURSEWARE_KEY, String(coursewareId))
+  } catch {
+    // 浏览器禁用本地存储时只影响下次默认选择，不影响错题录入。
+  }
+}
+
+function resolveWrongDefaultCourseware() {
+  const candidates = []
+  if (!isEmptySelectValue(filters.coursewareId)) candidates.push(filters.coursewareId)
+  const lastId = readLastWrongCoursewareId()
+  if (lastId) candidates.push(lastId)
+  for (const id of candidates) {
+    const matched = coursewareOptions.value.find((cw) => String(cw.id) === String(id))
+    if (matched) return matched.id
+  }
+  return ''
+}
+
+function focusWrongQuestion() {
+  nextTick(() => wrongQuestionInput.value?.focus?.())
+}
+
 function openWrongDialog() {
   wrongForm.question = ''
   wrongForm.answer = ''
   wrongForm.analysis = ''
-  wrongForm.coursewareId = ''
+  wrongForm.coursewareId = resolveWrongDefaultCourseware()
   wrongForm.knowledgeNodeId = ''
+  wrongPasteText.value = ''
+  wrongParseNotice.value = ''
   wrongNodeOptions.value = []
   wrongNodesRequestSeq += 1
   wrongNodesLoading.value = false
   wrongDialogVisible.value = true
+  if (!isEmptySelectValue(wrongForm.coursewareId)) handleWrongCoursewareChange(wrongForm.coursewareId)
+  focusWrongQuestion()
+}
+
+function parseWrongPaste({ silent = false } = {}) {
+  const raw = wrongPasteText.value.trim()
+  if (!raw) {
+    if (!silent) ElMessage.warning('请先把题目内容粘贴到上方')
+    return false
+  }
+
+  const parsed = parseWrongQuestionText(raw)
+  if (parsed.question) wrongForm.question = parsed.question
+  wrongForm.answer = parsed.answer
+  wrongForm.analysis = parsed.analysis
+
+  const filled = []
+  if (parsed.question) filled.push('题目')
+  if (parsed.answer) filled.push('参考答案')
+  if (parsed.analysis) filled.push('解析')
+  if (!filled.length) {
+    wrongParseNotice.value = ''
+    if (!silent) ElMessage.warning('没有识别到可填入的内容，请检查粘贴的文本')
+    return false
+  }
+
+  wrongParseNotice.value = parsed.question
+    ? `已填入：${filled.join('、')}，格式已规范`
+    : `已填入：${filled.join('、')}；题目未识别，请手动补充`
+  return true
+}
+
+function normalizeWrongField(field) {
+  const value = wrongForm[field]
+  if (!value) return
+  const normalized = normalizeWrongQuestionText(value, { options: field === 'question' })
+  if (normalized !== value) wrongForm[field] = normalized
+}
+
+async function copyWrongForm() {
+  const text = formatWrongQuestionText(wrongForm)
+  if (!text) {
+    ElMessage.warning('还没有可复制的内容，请先填写题目、答案或解析')
+    return
+  }
+  const copied = await copyText(text)
+  if (copied) ElMessage.success('已复制题目+答案+解析，粘贴到任意位置再贴回来都能识别')
+  else ElMessage.warning('复制失败，请手动选中文本复制')
+}
+
+async function copyWrongQuestionText(item) {
+  const text = formatWrongQuestionText(item || {})
+  if (!text) {
+    ElMessage.warning('这道错题还没有可复制的内容')
+    return
+  }
+  const copied = await copyText(text)
+  if (copied) ElMessage.success('已复制题目+答案+解析，可在「添加错题」里直接粘贴识别')
+  else ElMessage.warning('复制失败，请手动选中文本复制')
+}
+
+function handleWrongPaste() {
+  // 等 v-model 接收剪切板内容后再解析，粘贴后无需再点一次按钮。
+  setTimeout(() => {
+    if (wrongPasteText.value.trim()) parseWrongPaste({ silent: true })
+  }, 0)
+}
+
+function handleWrongFormKeydown(event) {
+  if (event.isComposing) return
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault()
+    submitWrongQuestion()
+  }
 }
 
 async function handleWrongCoursewareChange(coursewareId) {
   const requestSeq = ++wrongNodesRequestSeq
   wrongForm.knowledgeNodeId = ''
   wrongNodeOptions.value = []
-  if (coursewareId === '' || coursewareId === null || coursewareId === undefined) {
+  rememberWrongCoursewareId(coursewareId)
+  if (isEmptySelectValue(coursewareId)) {
     wrongNodesLoading.value = false
     return
   }
@@ -664,7 +884,17 @@ async function handleWrongCoursewareChange(coursewareId) {
   }
 }
 
-async function submitWrongQuestion() {
+function submitWrongQuestion() {
+  return saveWrongQuestion(false)
+}
+
+function saveWrongQuestionAndContinue() {
+  return saveWrongQuestion(true)
+}
+
+async function saveWrongQuestion(keepOpen) {
+  if (wrongSaving.value) return
+
   let payload
   try {
     payload = buildWrongQuestionPayload(wrongForm)
@@ -672,22 +902,37 @@ async function submitWrongQuestion() {
     ElMessage.warning(error.message)
     return
   }
+
   wrongSaving.value = true
   try {
     await createWrongQuestion(payload)
-    ElMessage.success('错题已录入')
-    wrongDialogVisible.value = false
-    page.value = 1
-    if (activeTab.value === 'wrong') {
-      await loadList()
-      counts.wrong = total.value
-    } else {
-      counts.wrong = (counts.wrong ?? 0) + 1
-    }
   } catch (error) {
     showError(error, '错题保存失败，请稍后重试')
+    return
   } finally {
     wrongSaving.value = false
+  }
+
+  if (keepOpen) {
+    ElMessage.success('已保存，继续录入下一道')
+    wrongForm.question = ''
+    wrongForm.answer = ''
+    wrongForm.analysis = ''
+    wrongForm.knowledgeNodeId = ''
+    wrongPasteText.value = ''
+    wrongParseNotice.value = ''
+    focusWrongQuestion()
+  } else {
+    ElMessage.success('错题已录入')
+    wrongDialogVisible.value = false
+  }
+
+  page.value = 1
+  if (activeTab.value === 'wrong') {
+    await loadList()
+    counts.wrong = total.value
+  } else {
+    counts.wrong = (counts.wrong ?? 0) + 1
   }
 }
 
@@ -1365,5 +1610,224 @@ onMounted(async () => {
 
 .wrong-course-select {
   width: 100%;
+}
+
+.wrong-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.wrong-dialog-kicker {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--primary);
+}
+
+.wrong-dialog-head h3 {
+  margin: 4px 0 0;
+  font-size: 20px;
+  line-height: 1.3;
+  color: var(--text-main);
+}
+
+.wrong-dialog-shortcut {
+  flex: none;
+  padding-top: 3px;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid #dbe2ee;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: #fff;
+  color: var(--text-sub);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.wrong-dialog-body {
+  max-height: min(70vh, 720px);
+  overflow-y: auto;
+  padding: 2px 4px 6px;
+}
+
+.wrong-quick-paste {
+  margin-bottom: 18px;
+  padding: 14px 16px 12px;
+  border: 1px solid #d9e5f8;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f7faff 0%, #eef4ff 100%);
+}
+
+.quick-paste-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.quick-paste-head strong {
+  display: block;
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.quick-paste-head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-sub);
+}
+
+.quick-paste-input :deep(.el-textarea__inner) {
+  min-height: 72px !important;
+  padding: 10px 12px;
+  border-color: #d6e2f6;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: none;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.quick-paste-input :deep(.el-textarea__inner:focus) {
+  border-color: var(--primary);
+  background: #fff;
+}
+
+.quick-paste-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 7px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.paste-status {
+  color: #2b6cb0;
+  font-weight: 600;
+}
+
+.wrong-form-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.wrong-form-head strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.wrong-form-head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-sub);
+}
+
+.quick-paste-head strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.wrong-form :deep(.el-form-item) {
+  margin-bottom: 14px;
+}
+
+.wrong-form :deep(.el-form-item__label) {
+  padding-bottom: 4px;
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.wrong-form :deep(.el-textarea__inner) {
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.wrong-form-grid,
+.wrong-meta-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 16px;
+}
+
+.wrong-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.wrong-footer-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wrong-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@media (max-width: 720px) {
+  .wrong-form-grid,
+  .wrong-meta-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .quick-paste-head,
+  .wrong-form-head,
+  .wrong-dialog-footer {
+    flex-wrap: wrap;
+  }
+
+  .wrong-footer-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .wrong-dialog-shortcut {
+    display: none;
+  }
 }
 </style>

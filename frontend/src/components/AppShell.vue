@@ -77,11 +77,13 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '../stores/user'
+import { useChatStore } from '../stores/chat'
 import { changePassword } from '../api/auth'
 import { showError } from '../api/http'
 
 const router = useRouter()
 const userStore = useUserStore()
+const chatStore = useChatStore()
 
 const navItems = [
   { name: 'courseware', label: '课件管理', icon: 'Collection' },
@@ -99,6 +101,7 @@ onMounted(() => {
 })
 
 function handleLogout() {
+  chatStore.reset()
   userStore.logout()
   router.push({ name: 'login' })
 }
@@ -152,6 +155,7 @@ async function submitPassword() {
     })
     ElMessage.success('密码已更新，请使用新密码重新登录')
     passwordVisible.value = false
+    chatStore.reset()
     userStore.logout()
     router.push({ name: 'login' })
   } catch (error) {

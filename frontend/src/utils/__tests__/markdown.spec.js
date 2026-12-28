@@ -29,6 +29,26 @@ describe('renderMarkdown', () => {
     expect(html).toContain('&lt;script&gt;')
   })
 
+  it('公式语法有误时保留原文并去掉公式定界符', () => {
+    const html = renderMarkdown('结论 $\\notACommand{x}$ 成立')
+    expect(html).toContain('<code class="math-fallback">\\notACommand{x}</code>')
+    expect(html).not.toContain('katex-error')
+  })
+
+  it('清理旧笔记中残留的私用区字形与替换符', () => {
+    const html = renderMarkdown('极限\uf065定义\ufffd与说明')
+    expect(html).toContain('极限定义与说明')
+    expect(html).not.toContain('\uf065')
+    expect(html).not.toContain('\ufffd')
+  })
+
+  it('转义的美元符号按普通文本显示', () => {
+    const html = renderMarkdown('价格 \\$5 与 \\$10')
+    expect(html).toContain('$5')
+    expect(html).toContain('$10')
+    expect(html).not.toContain('katex')
+  })
+
   it('空内容返回空字符串', () => {
     expect(renderMarkdown('')).toBe('')
   })

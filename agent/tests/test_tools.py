@@ -94,6 +94,43 @@ def test_search_small_courseware_miss_keeps_full_text_for_checking():
     assert "洛必达法则" in out
 
 
+def test_overview_question_returns_whole_course_outline_for_large_courseware():
+    """“梳理这份课件的重点”没有具体关键词，大课件也要返回总览而不是未命中。"""
+    from app.parsers.sections import TextParagraph
+
+    paragraphs = [
+        TextParagraph(
+            seq=i,
+            section=f"1.{i} 第{i}节",
+            content=f"第 {i} 节代表段落：" + "函数极限与连续性的讲解内容。" * 30,
+        )
+        for i in range(1, 26)
+    ]
+    store.add_courseware(
+        2,
+        "高等数学 · 函数极限",
+        "\n\n".join(p.content for p in paragraphs),
+        user_id=1,
+        paragraphs=paragraphs,
+    )
+
+    out = SEARCH_COURSEWARE.run(keyword="帮我梳理这份课件的重点")
+
+    assert "未在课件中找到" not in out
+    assert "结构总览" in out
+    assert "1.1 第1节" in out
+    assert "【1】" in out
+
+
+def test_generic_request_words_are_removed_before_matching():
+    from app.store.memory import query_terms
+
+    assert query_terms("帮我梳理这份课件的重点") == set()
+    terms = query_terms("请帮我解释一下函数的极限")
+    assert {"函数", "极限"} <= terms
+    assert "帮我" not in terms
+
+
 # ---------------- 出题 ----------------
 def test_generate_exercises_produces_questions_and_answers():
     out = GENERATE_EXERCISES.run(context=DOC, count=2, difficulty="easy")
@@ -128,6 +165,41 @@ def test_generate_exercises_does_not_blank_out_text():
 
 def test_generate_exercises_needs_enough_context():
     assert "无法生成题目" in GENERATE_EXERCISES.run(context="太短了", count=2)
+
+
+def test_generate_exercises_uses_distinct_sections_and_varies_between_calls():
+    """三道题不能反复问同一个“本节”，连续两次出题也要换小节/问法。"""
+    import re
+
+    from app.tools.exercise import reset_exercise_rotation
+
+    reset_exercise_rotation()
+    wrapped = "\n\n".join(
+        f"【{i}】《高等数学》· 课件 1 · 小节：1.{i} 第{i}节\n"
+        f"第 {i} 节正文内容，包含足够长度的原文说明用于核对。"
+        for i in range(1, 6)
+    )
+
+    first = GENERATE_EXERCISES.run(context=wrapped, count=3, difficulty="medium")
+    second = GENERATE_EXERCISES.run(context=wrapped, count=3, difficulty="medium")
+    titles_first = re.findall(r"课件「(1\.\d 第\d节)」", first)
+    titles_second = re.findall(r"课件「(1\.\d 第\d节)」", second)
+
+    assert first.count("参考答案") == 3
+    assert second.count("参考答案") == 3
+    assert len(titles_first) == 3
+    assert len(set(titles_first)) == 3
+    assert len(set(titles_second)) == 3
+    assert titles_first != titles_second
+
+
+def test_parse_exercise_count_from_question():
+    from app.tools.exercise import parse_exercise_count
+
+    assert parse_exercise_count("帮我出 5 道题") == 5
+    assert parse_exercise_count("再出三道题") == 3
+    assert parse_exercise_count("来十道题") == 10
+    assert parse_exercise_count("出一套题") == 3
 
 
 # ---------------- 备考计划 ----------------

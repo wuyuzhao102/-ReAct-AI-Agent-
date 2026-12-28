@@ -60,6 +60,22 @@ def test_rule_reasoner_completes_full_chain():
     assert result.archive.title.startswith("复习资料：")
     assert "等待业务层保存" in result.answer
     assert "已归档：" not in result.answer
+    assert len(result.answer) < 2500
+
+
+def test_exercise_reuses_latest_search_when_model_omits_context():
+    reasoner = ScriptedReasoner(
+        [
+            StepDecision(thought="先检索", action="课件检索", action_input={"keyword": "极限"}),
+            StepDecision(thought="出题", action="习题生成", action_input={"count": 1}),
+            StepDecision(thought="完成", final_answer="已给出练习"),
+        ]
+    )
+
+    result = _agent(reasoner).run("帮我梳理重点并出题")
+
+    assert "练习题" in result.trace[1].observation
+    assert "没有提供课件原文" not in result.trace[1].observation
 
 
 def test_rule_reasoner_adds_plan_when_exam_date_given():
@@ -70,6 +86,41 @@ def test_rule_reasoner_adds_plan_when_exam_date_given():
     assert "备考计划" in actions
     assert result.finished is True
     assert "备考计划" in result.answer
+
+
+def test_rule_reasoner_summarizes_courseware_for_overview_question():
+    """没有大模型时，“帮我梳理这份课件的重点”也要给出原文要点。"""
+    result = _agent(RuleBasedReasoner()).run("帮我梳理这份课件的重点")
+
+    actions = [t.action for t in result.trace if t.action]
+    assert result.finished is True
+    assert actions == ["课件检索"]
+    assert "重点梳理" in result.answer
+    assert "1.1 极限的定义" in result.answer
+    assert "未在当前课件中找到" not in result.answer
+    assert "未在课件中找到" not in result.trace[0].observation
+
+
+def test_rule_reasoner_handles_generic_exercise_request():
+    """“根据课件内容出 3 道练习题”不含知识点，也要基于整份课件继续出题。"""
+    result = _agent(RuleBasedReasoner()).run("根据课件内容出 3 道练习题")
+
+    actions = [t.action for t in result.trace if t.action]
+    assert result.finished is True
+    assert "习题生成" in actions
+    assert "未在当前课件中找到" not in result.answer
+    assert "未在课件中找到" not in result.trace[0].observation
+    # 最终回答直接给出完整题单，三道题都展示出来
+    assert result.answer.count("参考答案") == 3
+    assert "第 1 题" in result.answer and "第 3 题" in result.answer
+    assert result.answer_source == "courseware"
+
+
+def test_rule_reasoner_exercise_request_does_not_repeat_same_question_in_answer():
+    result = _agent(RuleBasedReasoner()).run("再出三道题")
+    questions = [line for line in result.answer.splitlines() if line.startswith("**第 ")]
+    assert len(questions) == 3
+    assert len(set(questions)) == 3
 
 
 def test_rule_reasoner_stops_when_courseware_not_found():

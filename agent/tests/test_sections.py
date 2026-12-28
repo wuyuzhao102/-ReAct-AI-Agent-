@@ -14,8 +14,14 @@ def test_is_heading_recognizes_numbered_and_chinese_titles():
     assert is_heading("1.1 极限的定义")
     assert is_heading("第一章 极限")
     assert is_heading("一、导论")
+    assert is_heading("实验报告（第 1 次）")
     assert not is_heading("当 x 趋近于 0 时，函数值趋近于常数 A。")
     assert not is_heading("")
+
+
+def test_is_heading_ignores_formula_fragments_from_pdf():
+    for line in ("lim 𝑥→+∞", "arc𝑡𝑎𝑛𝑥不存在.", ",0>∀ε", "证明证", "9", "= = ="):
+        assert not is_heading(line), line
 
 
 def test_split_paragraphs_assigns_section_and_increments_seq():

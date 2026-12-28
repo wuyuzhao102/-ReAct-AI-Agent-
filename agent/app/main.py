@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Query
 from fastapi.openapi.utils import get_openapi
 
+from app.answer_sources import ANSWER_MODE_HYBRID
 from app.config import get_settings
 from app.parsers.pipeline import parse_and_index
 from app.react.agent import ReActAgent
@@ -123,7 +124,10 @@ def list_tools() -> dict:
     }
 
 
-def _build_reasoner(history: list[HistoryMessage] | None = None):
+def _build_reasoner(
+    history: list[HistoryMessage] | None = None,
+    answer_mode: str = ANSWER_MODE_HYBRID,
+):
     """配置了 API Key 就用大模型决策器（失败/超时自动降级规则引擎）；没配则直接用规则引擎。"""
     if settings.llm_configured:
         return LLMReasoner(
@@ -134,9 +138,10 @@ def _build_reasoner(history: list[HistoryMessage] | None = None):
             temperature=settings.llm_temperature,
             max_tokens=settings.llm_max_tokens,
             history=history,
-            fallback=RuleBasedReasoner(),
+            answer_mode=answer_mode,
+            fallback=RuleBasedReasoner(answer_mode=answer_mode),
         )
-    return RuleBasedReasoner()
+    return RuleBasedReasoner(answer_mode=answer_mode)
 
 
 @app.post("/agent/chat", response_model=ChatResponse, tags=["智能体"], summary="发起对话", description="执行一次完整的 ReAct 循环：检索课件 → 生成练习 →（有考试日期则）排计划 → 归档，并返回思考轨迹。")
@@ -155,7 +160,7 @@ def chat(request: ChatRequest) -> ChatResponse:
     )
     agent = ReActAgent(
         toolbox=toolbox,
-        reasoner=_build_reasoner(request.history),
+        reasoner=_build_reasoner(request.history, request.answer_mode),
         max_steps=settings.max_react_steps,
         timeout_seconds=settings.agent_timeout_seconds,
     )

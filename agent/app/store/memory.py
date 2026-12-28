@@ -17,6 +17,28 @@ from app.parsers.sections import TextParagraph
 _CJK_RUN = re.compile(r"[\u4e00-\u9fff]{2,}")
 _ASCII_WORD = re.compile(r"[A-Za-z][A-Za-z0-9_\-]{1,}")
 
+# 学生提问里的“请求措辞”不承载知识点（如“帮我梳理这份课件的重点”）。
+# 若不先剔除，它们产生的二元词会把检索带偏甚至让整句完全匹配不到课件。
+_QUERY_NOISE_WORDS = (
+    "请帮我", "帮我", "请你", "麻烦", "给我", "能否",
+    "一下", "这份", "这个", "这门", "这些", "那些", "本次", "这次", "当前", "上面", "以上",
+    "课件", "讲义", "资料", "内容", "重点", "要点", "知识点", "核心",
+    "梳理", "总结", "概括", "归纳", "提炼", "整理", "大纲", "提纲", "框架", "脉络",
+    "章节", "小节", "结构", "概览", "摘要", "速记", "思维导图",
+    "讲了什么", "讲了哪些", "讲什么", "讲讲", "讲解", "解释", "介绍",
+    "有哪些", "哪些", "哪个", "什么", "是什么", "什么是", "为什么", "怎么", "怎么样", "如何", "是否",
+    "练习题", "习题", "练习", "出题", "题目", "道题", "生成", "几道",
+    "复习计划", "备考计划", "学习计划", "计划", "安排", "复习", "备考", "预习",
+    "考前", "考试", "根据", "基于", "结合", "按照", "关于", "有关",
+    "的", "了", "吗", "呢", "啊", "吧",
+)
+_QUERY_NOISE_RE = re.compile(
+    "|".join(
+        re.escape(word)
+        for word in sorted(_QUERY_NOISE_WORDS, key=len, reverse=True)
+    )
+)
+
 
 @dataclass
 class CoursewareDoc:
@@ -43,13 +65,15 @@ class SearchHit:
 def query_terms(query: str) -> set[str]:
     """把查询串切成检索词。
 
-    中文没有空格，这里用「连续汉字段的 2-gram」做粗粒度切分，
-    足够支撑开发期检索；接向量库后由 embedding 负责语义匹配。
+    先剔除“帮我/梳理/这份课件/重点”这类请求措辞，再把剩余中文按
+    「连续汉字段的 2-gram」切分；这样问句里夹带的口语不会稀释命中。
+    接向量库后由 embedding 负责语义匹配。
     """
+    cleaned = _QUERY_NOISE_RE.sub(" ", query or "")
     terms: set[str] = set()
-    for word in _ASCII_WORD.findall(query):
+    for word in _ASCII_WORD.findall(cleaned):
         terms.add(word.lower())
-    for run in _CJK_RUN.findall(query):
+    for run in _CJK_RUN.findall(cleaned):
         for i in range(len(run) - 1):
             terms.add(run[i : i + 2])
     return terms

@@ -36,8 +36,8 @@ def test_ensure_user_index_loaded_replaces_owned_docs_and_preserves_others(monke
     store.add_courseware(2, "别人的课件", "别人的文本", user_id=2)
     captured: dict = {}
 
-    def fake_get(url, *, params, headers, timeout):
-        captured.update(url=url, params=params, headers=headers, timeout=timeout)
+    def fake_get(url, *, params, headers, timeout, trust_env):
+        captured.update(url=url, params=params, headers=headers, timeout=timeout, trust_env=trust_env)
         return _FakeResponse(
             {
                 "code": 0,
@@ -65,6 +65,7 @@ def test_ensure_user_index_loaded_replaces_owned_docs_and_preserves_others(monke
     assert captured["url"] == "http://backend.test/api/internal/agent/courseware-index"
     assert captured["params"] == {"userId": 1}
     assert captured["headers"] == {"X-Internal-Token": "internal-secret"}
+    assert captured["trust_env"] is False
     own_docs = store.list_courseware(user_id=1)
     assert [doc.id for doc in own_docs] == [10]
     assert own_docs[0].title == "高数.pdf"
@@ -79,7 +80,7 @@ def test_ensure_user_index_loaded_is_cached_per_user(monkeypatch):
     backend_sync.reset_backend_sync_state()
     calls: list[int] = []
 
-    def fake_get(url, *, params, headers, timeout):
+    def fake_get(url, *, params, headers, timeout, trust_env):
         calls.append(params["userId"])
         return _FakeResponse({"code": 0, "message": "ok", "data": []})
 

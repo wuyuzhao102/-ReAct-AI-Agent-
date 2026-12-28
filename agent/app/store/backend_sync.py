@@ -40,11 +40,13 @@ def _fetch_courseware_index(user_id: int) -> list[CoursewareDoc]:
         headers["X-Internal-Token"] = token
 
     try:
+        # 业务层与智能体同机部署：绕过系统代理，避免本地回环请求被代理转发成 502。
         response = httpx.get(
             url,
             params={"userId": user_id},
             headers=headers,
             timeout=settings.backend_sync_timeout_seconds,
+            trust_env=False,
         )
         response.raise_for_status()
         payload = response.json()

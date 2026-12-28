@@ -44,7 +44,8 @@ class AgentClientTest {
                           "history":[
                             {"role":"user","content":"上一轮问题"},
                             {"role":"assistant","content":"上一轮回答"}
-                          ]
+                          ],
+                          "answerMode":"courseware"
                         }
                         """, true))
                 .andRespond(withSuccess("""
@@ -54,7 +55,8 @@ class AgentClientTest {
                             {"step":1,"thought":"先检索","action":"课件检索","observation":"命中原文"}
                           ],
                           "finished": true,
-                          "archive": {"title":"极限复习提纲","content":"## 笔记正文"}
+                          "archive": {"title":"极限复习提纲","content":"## 笔记正文"},
+                          "answerSource": "courseware_plus_general"
                         }
                         """, MediaType.APPLICATION_JSON));
 
@@ -62,7 +64,8 @@ class AgentClientTest {
                 1L, "sess-1", 2L, "极限怎么复习",
                 java.util.List.of(
                         new AgentHistoryMessage("user", "上一轮问题"),
-                        new AgentHistoryMessage("assistant", "上一轮回答"))));
+                        new AgentHistoryMessage("assistant", "上一轮回答")),
+                "courseware"));
 
         assertEquals("## 回答", response.answer());
         assertTrue(response.finished());
@@ -70,6 +73,7 @@ class AgentClientTest {
         assertEquals("课件检索", response.trace().get(0).action());
         assertEquals("极限复习提纲", response.archive().title());
         assertEquals("## 笔记正文", response.archive().content());
+        assertEquals("courseware_plus_general", response.answerSource());
         server.verify();
     }
 
