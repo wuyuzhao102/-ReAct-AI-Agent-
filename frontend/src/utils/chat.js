@@ -1,10 +1,19 @@
 /**
+ * 回答模式：courseware=仅依据课件原文；hybrid=课件优先，未覆盖时允许大模型补充知识。
+ * 非法值回退到 hybrid，避免把未知枚举传给后端导致 400。
+ */
+export function normalizeAnswerMode(value) {
+  return value === 'courseware' ? 'courseware' : 'hybrid'
+}
+
+/**
  * 整理对话请求：userId 由 JWT 上下文在后端解析，不从前端传入。
  */
-export function buildChatRequest({ sessionId, question, coursewareId }) {
+export function buildChatRequest({ sessionId, question, coursewareId, answerMode }) {
   const payload = {
     sessionId: String(sessionId ?? '').trim(),
     question: String(question ?? '').trim(),
+    answerMode: normalizeAnswerMode(answerMode),
   }
   if (coursewareId !== null && coursewareId !== undefined && coursewareId !== '') {
     const numeric = Number(coursewareId)

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 
 const ACTIVE_COURSE_KEY = 'coursemate_active_courseware'
 const SESSION_KEY = 'coursemate_chat_session'
+const SESSION_SAVED_KEY = 'coursemate_chat_session_saved'
 
 export function createSessionId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -19,10 +20,17 @@ function readActiveCourse() {
   }
 }
 
+function readSessionSaved() {
+  if (!localStorage.getItem(SESSION_KEY)) return false
+  // 兼容旧版本：没有该标记但已有会话编号时，仍尝试从后端恢复一次。
+  return localStorage.getItem(SESSION_SAVED_KEY) !== '0'
+}
+
 export const useChatStore = defineStore('chat', {
   state: () => ({
     activeCourseware: readActiveCourse(),
     sessionId: localStorage.getItem(SESSION_KEY) || createSessionId(),
+    sessionSaved: readSessionSaved(),
     prefillQuestion: '',
   }),
   actions: {
@@ -55,13 +63,22 @@ export const useChatStore = defineStore('chat', {
     },
     newSession() {
       this.sessionId = createSessionId()
+      this.sessionSaved = false
       localStorage.setItem(SESSION_KEY, this.sessionId)
+      localStorage.setItem(SESSION_SAVED_KEY, '0')
       return this.sessionId
     },
     useSession(sessionId) {
       if (!sessionId) return
       this.sessionId = String(sessionId)
+      this.sessionSaved = true
       localStorage.setItem(SESSION_KEY, this.sessionId)
+      localStorage.setItem(SESSION_SAVED_KEY, '1')
+    },
+    reset() {
+      this.activeCourseware = null
+      localStorage.removeItem(ACTIVE_COURSE_KEY)
+      this.newSession()
     },
     setPrefillQuestion(question) {
       this.prefillQuestion = question || ''
