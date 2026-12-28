@@ -11,6 +11,8 @@
 （模型标题 title、字段说明 description 都是中文，会直接显示在 /docs 接口文档里）。
 """
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.answer_sources import SOURCE_UNKNOWN
@@ -56,6 +58,11 @@ class ChatRequest(BaseModel):
         default=None, alias="coursewareId", description="指定课件编号；为空表示在该用户全部课件中检索"
     )
     question: str = Field(min_length=1, description="学生的自然语言问题")
+    answer_mode: Literal["courseware", "hybrid"] = Field(
+        default="hybrid",
+        alias="answerMode",
+        description="回答模式：courseware=仅依据课件原文；hybrid=课件优先，未覆盖时允许大模型补充知识并标注来源",
+    )
     history: list[HistoryMessage] = Field(
         default_factory=list,
         description="当前会话最近的历史消息；由 Java 层按 userId + sessionId 查询后传入，为空则不带历史",

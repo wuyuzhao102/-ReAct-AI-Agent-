@@ -16,6 +16,18 @@ SOURCE_GENERAL = "general_knowledge"
 SOURCE_NONE = "none"
 SOURCE_UNKNOWN = "unknown"
 
+# 用户在提问区选择的回答模式
+ANSWER_MODE_COURSEWARE = "courseware"
+ANSWER_MODE_HYBRID = "hybrid"
+
+
+def normalize_answer_mode(value: Any) -> str:
+    """规范回答模式：仅课件 or 课件+大模型知识；缺省/未知值回退到混合模式。"""
+    raw = str(value or "").strip().lower()
+    if raw in {"courseware", "courseware_only", "only_courseware"}:
+        return ANSWER_MODE_COURSEWARE
+    return ANSWER_MODE_HYBRID
+
 _SOURCE_ALIASES = {
     "courseware": SOURCE_COURSEWARE,
     "courseware_plus_general": SOURCE_COURSEWARE_GENERAL,
@@ -118,6 +130,19 @@ def strict_courseware_only_answer(question: str) -> str:
     )
 
 
+def courseware_only_answer(question: str) -> str:
+    """仅课件模式下没有检索到原文时的确定性回答。"""
+    title = (question or "").strip()[:60]
+    return (
+        "## 课件中未找到直接依据\n\n"
+        f"当前选择的是「仅课件回答」模式，回答只能依据你上传的课件。"
+        f"本轮课件检索没有找到与「{title}」相关的原文依据，因此不补充通用知识。\n\n"
+        "### 建议\n"
+        "- 换用课件中的小节名或术语重新提问；\n"
+        "- 如果课件确实没有这部分内容，可以切换到「课件+大模型知识」模式再问。"
+    )
+
+
 def add_source_notice(answer: str, source_type: str) -> str:
     """保证通用知识补充在回答正文里也有可见的来源说明。"""
     text = (answer or "").strip()
@@ -148,21 +173,33 @@ def resolve_final_answer(
     trace: Iterable[Any],
     answer: str,
     declared_source: str | None,
+    answer_mode: str = ANSWER_MODE_HYBRID,
 ) -> tuple[str, str]:
-    """按问题类型校正模型自报的来源，返回 (最终回答, 来源枚举)。
+    """按回答模式与问题类型校正模型自报的来源，返回 (最终回答, 来源枚举)。
 
-    - 作业 / 考试类：没有课件原文时直接给确定性说明，避免通用知识冒充课内答案；
+    - 仅课件模式：没有课件原文时直接给确定性说明，绝不补充通用知识；
       有课件原文时来源固定为 courseware，并要求出现课件名。
-    - 其他问题：课件命中优先为 courseware；课件未覆盖且模型未声明时默认通用知识；
+    - 混合模式 - 作业 / 考试类：没有课件原文时直接给确定性说明，避免通用知识冒充课内答案；
+      有课件原文时来源固定为 courseware，并要求出现课件名。
+    - 混合模式 - 其他问题：课件命中优先为 courseware；课件未覆盖且模型未声明时默认通用知识；
       无课件原文却自称课件来源的，降级为通用知识并补来源说明。
     """
     items = list(trace)
+    mode = normalize_answer_mode(answer_mode)
     strict = requires_courseware_citation(question)
     has_context = trace_has_courseware_context(items)
     declared = normalize_source_type(declared_source)
     if declared == SOURCE_UNKNOWN:
         declared = None
     text = (answer or "").strip()
+
+    if mode == ANSWER_MODE_COURSEWARE:
+        if not has_context:
+            return courseware_only_answer(question), SOURCE_NONE
+        if declared == SOURCE_NONE:
+            return text, SOURCE_NONE
+        title_list = courseware_titles_from_trace(items)
+        return ensure_courseware_citation(text, title_list), SOURCE_COURSEWARE
 
     if strict:
         if not has_context:

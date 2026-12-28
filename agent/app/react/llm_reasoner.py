@@ -27,7 +27,13 @@ from typing import Any
 
 import httpx
 
-from app.answer_sources import normalize_source_type, resolve_final_answer
+from app.answer_sources import (
+    ANSWER_MODE_COURSEWARE,
+    ANSWER_MODE_HYBRID,
+    normalize_answer_mode,
+    normalize_source_type,
+    resolve_final_answer,
+)
 from app.react.reasoner import Reasoner, RuleBasedReasoner
 from app.react.types import StepDecision
 from app.schemas import TraceStep
@@ -54,12 +60,12 @@ SYSTEM_PROMPT_HEADER = (
     "学生要梳理整份课件的重点、总结章节或直接要练习题而未点名知识点时，"
     "检索会返回整份课件的结构总览和各小节代表段落，请据此完整整理，"
     "不要因为提问里没有出现课件中的词就判定未覆盖；请充分利用检索结果中与问题相关的全部内容，不要只看第一条或第一段；\n"
-    "3. 检索未命中或信息不足时先换更具体的关键词再试一次，再按问题类型处理：\n"
-    "   · 作业、考试、试题、答案、证明题、计算题等必须依据课件作答的问题：只能使用课件原文，"
+    "3. 检索未命中或信息不足时先换更具体的关键词再试一次；仍不足时按后面的【当前回答模式】处理：\n"
+    "   · 作业、考试、试题、答案、证明题、计算题等必须依据课件作答的问题：无论哪种模式都只能使用课件原文，"
     "课件没有覆盖时直接说明未覆盖并列出已覆盖小节，不提供通用知识替代的题解；\n"
-    "   · 概念解释、背景、直观理解、举例、拓展等非作业/考试问题：课件覆盖就结合课件，"
-    "课件未覆盖时可以用通用知识补充，但必须明确写出“通用知识补充”，不能冒充课件原文；\n"
-    "4. 调用「习题生成」时，context 留空即可，系统会自动填入最近一次「课件检索」结果；"
+    "   · 概念解释、背景、直观理解、举例、拓展等非作业/考试问题：是否允许通用知识补充由当前回答模式决定；\n"
+    "4. 学生要练习题时调用「习题生成」，系统会轮换小节与问法；重新出题时请换用不同小节或难度，"
+    "不要照抄上一轮题目。调用时 context 留空即可，系统会自动填入最近一次「课件检索」结果；"
     "不要把检索原文复制进 action_input，避免 JSON 过长被截断；\n"
     "5. 资料已经足够回答时，直接给出 final_answer，并同时返回 source_type，不要重复调用同一个工具：\n"
     '   "courseware" = 只依据课件原文；\n'
@@ -71,6 +77,22 @@ SYSTEM_PROMPT_HEADER = (
     "【编号】、小节目录或思考轨迹。使用 general_knowledge 或 courseware_plus_general 时，"
     "在回答开头加引用块说明，例如：> 来源说明：课件未覆盖此问题，以下为通用知识补充。\n"
 )
+
+_ANSWER_MODE_PROMPTS = {
+    ANSWER_MODE_COURSEWARE: (
+        "\n【当前回答模式：仅课件】\n"
+        "本模式只能依据检索到的课件原文回答。课件未覆盖或内容不足时，直接说明课件未覆盖"
+        "（source_type=\"none\"）；禁止使用通用知识补充，也不能把通用知识包装成课件原文。"
+        "有课件依据时 source_type 只能为 \"courseware\"，并在正文中注明《课件名》和小节名。\n"
+    ),
+    ANSWER_MODE_HYBRID: (
+        "\n【当前回答模式：课件+大模型知识】\n"
+        "课件命中时优先依据课件原文回答；概念解释、背景、直观理解、举例、拓展等非作业/考试问题"
+        "在课件未覆盖时，可以用通用知识补充，但必须在 final_answer 开头明确写“通用知识补充”，"
+        "并设置 source_type 为 \"courseware_plus_general\" 或 \"general_knowledge\"。"
+        "作业/考试类问题在课件没有依据时只能说明未覆盖（source_type=\"none\"）。\n"
+    ),
+}
 
 
 def _truncate(text: str, limit: int = _MAX_OBSERVATION_CHARS) -> str:
@@ -144,11 +166,13 @@ def _describe_tool(tool: Any) -> str:
     return "\n".join(lines)
 
 
-def build_system_prompt(toolbox: ToolBox) -> str:
+def build_system_prompt(toolbox: ToolBox, answer_mode: str = ANSWER_MODE_HYBRID) -> str:
     """生成 system prompt：工具清单全部来自注册表，不在这里写死。"""
     tools = "\n".join(_describe_tool(tool) for tool in toolbox.registry.all())
+    mode = normalize_answer_mode(answer_mode)
     return (
         SYSTEM_PROMPT_HEADER
+        + _ANSWER_MODE_PROMPTS[mode]
         + "\n【可用工具】\n"
         + tools
         + "\n\n【输出格式】\n"
@@ -267,6 +291,7 @@ class LLMReasoner:
         temperature: float = 0.2,
         max_tokens: int = 2048,
         history: list[Any] | None = None,
+        answer_mode: str = ANSWER_MODE_HYBRID,
         fallback: Reasoner | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -276,9 +301,10 @@ class LLMReasoner:
         self.timeout = timeout
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.answer_mode = normalize_answer_mode(answer_mode)
         # 预先整理并截断历史，避免每轮决策重复处理同一份历史
         self.history = normalize_history(history)
-        self.fallback: Reasoner = fallback or RuleBasedReasoner()
+        self.fallback: Reasoner = fallback or RuleBasedReasoner(answer_mode=self.answer_mode)
         self._transport = transport
         self.degraded = False
         self.last_error = ""
@@ -332,7 +358,11 @@ class LLMReasoner:
             )
         if decision.is_final:
             final_answer, source_type = resolve_final_answer(
-                question, trace, decision.final_answer or "", decision.source_type
+                question,
+                trace,
+                decision.final_answer or "",
+                decision.source_type,
+                self.answer_mode,
             )
             return replace(decision, final_answer=final_answer, source_type=source_type)
         return decision
@@ -347,7 +377,7 @@ class LLMReasoner:
         toolbox: ToolBox,
     ) -> list[dict[str, str]]:
         messages: list[dict[str, str]] = [
-            {"role": "system", "content": build_system_prompt(toolbox)}
+            {"role": "system", "content": build_system_prompt(toolbox, self.answer_mode)}
         ]
         # 顺序：系统提示词 → 历史（user/assistant）→ 本轮问题与 ReAct 轨迹
         messages.extend(self.history)

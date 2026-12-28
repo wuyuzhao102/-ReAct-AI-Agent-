@@ -116,6 +116,16 @@ def test_prompt_guides_full_text_and_missing_coverage():
     assert "小节名" in prompt
 
 
+def test_prompt_switches_with_answer_mode():
+    courseware = build_system_prompt(_box(), "courseware")
+    hybrid = build_system_prompt(_box(), "hybrid")
+
+    assert "当前回答模式：仅课件" in courseware
+    assert "禁止使用通用知识补充" in courseware
+    assert "当前回答模式：课件+大模型知识" in hybrid
+    assert "可以用通用知识补充" in hybrid
+
+
 # ---------------- 解析 ----------------
 def test_final_answer_accepts_fenced_json():
     content = (

@@ -110,6 +110,17 @@ def test_rule_reasoner_handles_generic_exercise_request():
     assert "习题生成" in actions
     assert "未在当前课件中找到" not in result.answer
     assert "未在课件中找到" not in result.trace[0].observation
+    # 最终回答直接给出完整题单，三道题都展示出来
+    assert result.answer.count("参考答案") == 3
+    assert "第 1 题" in result.answer and "第 3 题" in result.answer
+    assert result.answer_source == "courseware"
+
+
+def test_rule_reasoner_exercise_request_does_not_repeat_same_question_in_answer():
+    result = _agent(RuleBasedReasoner()).run("再出三道题")
+    questions = [line for line in result.answer.splitlines() if line.startswith("**第 ")]
+    assert len(questions) == 3
+    assert len(set(questions)) == 3
 
 
 def test_rule_reasoner_stops_when_courseware_not_found():

@@ -8,10 +8,13 @@ import httpx
 import pytest
 
 from app.answer_sources import (
+    ANSWER_MODE_COURSEWARE,
+    ANSWER_MODE_HYBRID,
     SOURCE_COURSEWARE,
     SOURCE_COURSEWARE_GENERAL,
     SOURCE_GENERAL,
     SOURCE_NONE,
+    normalize_answer_mode,
     normalize_source_type,
     requires_courseware_citation,
 )
@@ -44,12 +47,13 @@ class FakeLLM:
         )
 
 
-def _llm(fake: FakeLLM) -> LLMReasoner:
+def _llm(fake: FakeLLM, answer_mode: str = ANSWER_MODE_HYBRID) -> LLMReasoner:
     return LLMReasoner(
         api_key="sk-test-key",
         base_url="https://llm.test/v1",
         model="deepseek-chat",
         timeout=5,
+        answer_mode=answer_mode,
         transport=httpx.MockTransport(fake),
     )
 
@@ -84,6 +88,11 @@ def test_source_request_classification_and_aliases():
     assert normalize_source_type("general") == SOURCE_GENERAL
     assert normalize_source_type("none") == SOURCE_NONE
     assert normalize_source_type("not-a-source") is None
+
+    assert normalize_answer_mode("courseware") == ANSWER_MODE_COURSEWARE
+    assert normalize_answer_mode("courseware_only") == ANSWER_MODE_COURSEWARE
+    assert normalize_answer_mode("hybrid") == ANSWER_MODE_HYBRID
+    assert normalize_answer_mode(None) == ANSWER_MODE_HYBRID
 
 
 def test_general_question_without_courseware_uses_general_knowledge():
@@ -146,6 +155,40 @@ def test_homework_with_courseware_requires_citation_and_marks_courseware():
 
     assert decision.source_type == SOURCE_COURSEWARE
     assert "依据课件：《高等数学（上）》" in decision.final_answer
+
+
+def test_courseware_mode_blocks_general_knowledge_on_miss():
+    trace = [TraceStep(step=1, thought="检索", action="课件检索", observation=MISS)]
+    fake = FakeLLM(_final("量子力学研究微观粒子的运动规律。", SOURCE_GENERAL))
+
+    decision = _llm(fake, ANSWER_MODE_COURSEWARE).decide(
+        step=2, question="量子力学怎么复习", trace=trace, toolbox=_box()
+    )
+
+    assert decision.source_type == SOURCE_NONE
+    assert "仅课件回答" in decision.final_answer
+    assert "量子力学研究微观粒子的运动规律" not in decision.final_answer
+
+
+def test_courseware_mode_forces_courseware_source_and_citation():
+    trace = [TraceStep(step=1, thought="检索", action="课件检索", observation=HIT)]
+    fake = FakeLLM(_final("极限的定义如课件所示。", SOURCE_GENERAL))
+
+    decision = _llm(fake, ANSWER_MODE_COURSEWARE).decide(
+        step=2, question="极限的定义和直观理解", trace=trace, toolbox=_box()
+    )
+
+    assert decision.source_type == SOURCE_COURSEWARE
+    assert "依据课件：《高等数学（上）》" in decision.final_answer
+
+
+def test_rule_reasoner_hybrid_miss_explains_llm_unavailable():
+    result = ReActAgent(
+        toolbox=_box(), reasoner=RuleBasedReasoner(ANSWER_MODE_HYBRID)
+    ).run("量子力学怎么复习")
+
+    assert result.answer_source == SOURCE_NONE
+    assert "未启用大模型或大模型暂不可用" in result.answer
 
 
 def test_agent_exposes_answer_source_and_carries_it_on_final_trace_step():

@@ -14,11 +14,18 @@ from __future__ import annotations
 import re
 from typing import Protocol
 
-from app.answer_sources import SOURCE_COURSEWARE, SOURCE_NONE
+from app.answer_sources import (
+    ANSWER_MODE_COURSEWARE,
+    ANSWER_MODE_HYBRID,
+    SOURCE_COURSEWARE,
+    SOURCE_NONE,
+    normalize_answer_mode,
+)
 from app.react.types import StepDecision
 from app.schemas import TraceStep
 from app.tools.box import ToolBox
 from app.tools.courseware import is_summary_request
+from app.tools.exercise import is_exercise_request, parse_exercise_count
 
 _DATE_RE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})")
 # 检索结果里的段落块：首行是 【编号】《课件名》· 课件 N[ · 小节：xxx]
@@ -54,6 +61,10 @@ class RuleBasedReasoner:
     它不做真正的"推理"，但把 ReAct 的每一环都走一遍，
     保证 Java 层/前端在不配 API Key 的情况下也能联调。
     """
+
+    def __init__(self, answer_mode: str = ANSWER_MODE_HYBRID) -> None:
+        # 规则引擎没有通用知识能力；保留 answer_mode 只用于在混合模式下如实提示用户
+        self.answer_mode = normalize_answer_mode(answer_mode)
 
     def decide(
         self,
@@ -108,8 +119,25 @@ class RuleBasedReasoner:
             return StepDecision(
                 thought="已拿到课件原文，基于它出一组配套练习。",
                 action="习题生成",
-                action_input={"context": observation, "count": 3, "difficulty": "medium"},
+                action_input={
+                    "context": observation,
+                    "count": parse_exercise_count(question) if is_exercise_request(question) else 3,
+                    "difficulty": "medium",
+                },
             )
+
+        # 学生明确要练习题时，直接把完整的题单作为回答，避免最终答案被
+        # “简要摘录”截断成只有一两题，也避免三题看起来一模一样。
+        if is_exercise_request(question):
+            exercise_obs = next(
+                (t.observation for t in trace if t.action == "习题生成"), ""
+            )
+            if exercise_obs:
+                return StepDecision(
+                    thought="用户要练习题，直接把生成的完整题单作为最终回答。",
+                    final_answer=exercise_obs,
+                    source_type=SOURCE_COURSEWARE,
+                )
 
         # 只要提到考试日期，就补一份倒排计划
         if exam_date is not None and "备考计划" not in done:
@@ -198,8 +226,7 @@ class RuleBasedReasoner:
         lines.append("> 来源：以上均为课件原文摘录，未使用课件之外的知识补充。")
         return "\n".join(lines)
 
-    @staticmethod
-    def _no_hit_answer(question: str, observation: str, plan_observation: str = "") -> str:
+    def _no_hit_answer(self, question: str, observation: str, plan_observation: str = "") -> str:
         detail = (observation or "").strip()
         if len(detail) > 1200:
             detail = detail[:1200] + "…"
@@ -212,6 +239,11 @@ class RuleBasedReasoner:
         ]
         if plan_observation:
             blocks += ["", "### 备考计划（按你提供的考试日期生成）", plan_observation]
+        if self.answer_mode == ANSWER_MODE_HYBRID:
+            blocks += [
+                "",
+                "> 说明：当前智能体未启用大模型或大模型暂不可用，无法补充通用知识；以上仅依据课件检索结果回答。",
+            ]
         blocks += [
             "",
             "### 建议",
