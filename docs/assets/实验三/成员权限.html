@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>仓库协作者权限</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; background:#ffffff; color:#1f2328; padding:34px 40px; }
+  .head { display:flex; align-items:center; gap:10px; border-bottom:1px solid #d0d7de; padding-bottom:14px; margin-bottom:6px; }
+  .head h1 { font-size:22px; font-weight:600; }
+  .repo { margin:14px 0 16px; font-size:14px; color:#57606a; }
+  .repo b { color:#0969da; font-weight:600; }
+  .badge { display:inline-block; margin-left:8px; padding:2px 9px; border-radius:12px; font-size:12px; border:1px solid #1a7f37; color:#1a7f37; background:#dafbe1; }
+  table { width:100%; border-collapse:collapse; font-size:14px; border:1px solid #d0d7de; border-radius:6px; overflow:hidden; }
+  th { background:#f6f8fa; font-weight:600; text-align:center; padding:9px 8px; border:1px solid #d0d7de; white-space:nowrap; }
+  td { text-align:center; padding:10px 8px; border:1px solid #d0d7de; }
+  td.left { text-align:left; }
+  td.login { font-family:Consolas, monospace; font-weight:600; }
+  .yes { color:#1a7f37; font-weight:700; }
+  .no { color:#afb8c1; }
+  .admin { color:#8250df; font-weight:600; }
+  .write { color:#0969da; font-weight:600; }
+  .note { margin-top:12px; font-size:12.5px; color:#57606a; line-height:1.9; }
+  .src { margin-top:22px; padding:10px 12px; background:#f6f8fa; border:1px solid #d8dee4; border-radius:6px; font-size:12.5px; color:#57606a; font-family:Consolas, monospace; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <h1>仓库协作者权限配置</h1>
+    <span class="badge">GitHub · Public 仓库</span>
+  </div>
+  <div class="repo">仓库：<b>wuyuzhao102 / -ReAct-AI-Agent-</b>　｜　查询时间：2026-12-24 15:08　｜　协作者数量：3 人（admin 1 人，write 2 人）</div>
+  <table>
+    <thead>
+      <tr>
+        <th>GitHub 账号</th>
+        <th>角色</th>
+        <th>admin</th>
+        <th>maintain</th>
+        <th>push</th>
+        <th>triage</th>
+        <th>pull</th>
+        <th class="left">权限说明</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="login">wuyuzhao102</td>
+        <td class="admin">admin</td>
+        <td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td>
+        <td class="left">仓库所有者（项目负责人），可管理仓库设置、协作者、合并 PR</td>
+      </tr>
+      <tr>
+        <td class="login">abo1330</td>
+        <td class="write">write</td>
+        <td class="no">✗</td><td class="no">✗</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td>
+        <td class="left">开发成员：推送到自己的 feature/* 分支并提交 PR，无仓库管理权限</td>
+      </tr>
+      <tr>
+        <td class="login">zbring666</td>
+        <td class="write">write</td>
+        <td class="no">✗</td><td class="no">✗</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td>
+        <td class="left">开发成员：推送到自己的 feature/* 分支并提交 PR，无仓库管理权限</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="note">
+    权限分级说明：admin = 管理员（仓库设置、成员管理、合并）；write = 写入（推送分支、提交 PR、评审）；maintain = 维护；triage = 议题分类；pull = 只读拉取。
+  </div>
+  <div class="src">数据来源：GitHub REST API — GET /repos/wuyuzhao102/-ReAct-AI-Agent-/collaborators（2026-12-24 实时查询，原始结果见 collaborators.json）</div>
+</body>
+</html>
