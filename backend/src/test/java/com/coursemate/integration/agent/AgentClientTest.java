@@ -44,7 +44,8 @@ class AgentClientTest {
                           "history":[
                             {"role":"user","content":"上一轮问题"},
                             {"role":"assistant","content":"上一轮回答"}
-                          ]
+                          ],
+                          "answerMode":"courseware"
                         }
                         """, true))
                 .andRespond(withSuccess("""
@@ -63,7 +64,8 @@ class AgentClientTest {
                 1L, "sess-1", 2L, "极限怎么复习",
                 java.util.List.of(
                         new AgentHistoryMessage("user", "上一轮问题"),
-                        new AgentHistoryMessage("assistant", "上一轮回答"))));
+                        new AgentHistoryMessage("assistant", "上一轮回答")),
+                "courseware"));
 
         assertEquals("## 回答", response.answer());
         assertTrue(response.finished());

@@ -15,6 +15,7 @@ import com.coursemate.integration.agent.AgentHistoryMessage;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -26,6 +27,8 @@ public class ChatServiceImpl implements ChatService {
     private static final int PARSE_STATUS_PARSING = 0;
     private static final int PARSE_STATUS_DONE = 1;
     private static final int MAX_HISTORY_MESSAGES = 10;
+    private static final String ANSWER_MODE_COURSEWARE = AgentChatRequest.ANSWER_MODE_COURSEWARE;
+    private static final String ANSWER_MODE_HYBRID = AgentChatRequest.ANSWER_MODE_HYBRID;
 
     private final AgentClient agentClient;
     private final ChatPersistenceService chatPersistenceService;
@@ -44,12 +47,13 @@ public class ChatServiceImpl implements ChatService {
         requireUserId(userId);
         String sessionId = normalizeSessionId(request.sessionId());
         String question = normalizeQuestion(request.question());
+        String answerMode = normalizeAnswerMode(request.answerMode());
         validateCourseware(request.coursewareId(), userId);
 
         List<AgentHistoryMessage> history = chatPersistenceService.listRecentMessages(
                 userId, sessionId, MAX_HISTORY_MESSAGES);
         AgentChatResponse response = agentClient.chat(new AgentChatRequest(
-                userId, sessionId, request.coursewareId(), question, history));
+                userId, sessionId, request.coursewareId(), question, history, answerMode));
         return chatPersistenceService.saveExchange(userId, sessionId, request.coursewareId(), question, response);
     }
 
@@ -67,6 +71,17 @@ public class ChatServiceImpl implements ChatService {
         if (!Objects.equals(courseware.getParseStatus(), PARSE_STATUS_DONE)) {
             throw new BizException(ErrorCode.COURSEWARE_PARSE_FAILED, "课件解析失败，暂时不能提问");
         }
+    }
+
+    private static String normalizeAnswerMode(String answerMode) {
+        if (answerMode == null || answerMode.isBlank()) {
+            return ANSWER_MODE_HYBRID;
+        }
+        String mode = answerMode.trim().toLowerCase(Locale.ROOT);
+        if (!ANSWER_MODE_COURSEWARE.equals(mode) && !ANSWER_MODE_HYBRID.equals(mode)) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "回答模式不合法");
+        }
+        return mode;
     }
 
     private static void requireUserId(Long userId) {

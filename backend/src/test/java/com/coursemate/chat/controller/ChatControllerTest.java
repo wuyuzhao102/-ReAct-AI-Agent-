@@ -58,7 +58,7 @@ class ChatControllerTest {
         mockMvc.perform(post("/api/chat/send")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"userId":999,"sessionId":"sess-1","coursewareId":5,"question":"极限怎么复习"}
+                                {"userId":999,"sessionId":"sess-1","coursewareId":5,"question":"极限怎么复习","answerMode":"courseware"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
@@ -72,6 +72,7 @@ class ChatControllerTest {
         verify(chatService).send(captor.capture(), eq(7L));
         assertEquals("sess-1", captor.getValue().sessionId());
         assertEquals(5L, captor.getValue().coursewareId());
+        assertEquals("courseware", captor.getValue().answerMode());
     }
 
     @Test
@@ -100,5 +101,19 @@ class ChatControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(4000))
                 .andExpect(jsonPath("$.message").value("会话编号格式不正确"));
+    }
+
+    @Test
+    void invalidAnswerModeIsRejected() throws Exception {
+        UserContext.setUserId(7L);
+
+        mockMvc.perform(post("/api/chat/send")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sessionId":"sess-1","question":"问题","answerMode":"unknown"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(4000))
+                .andExpect(jsonPath("$.message").value("回答模式不合法"));
     }
 }
